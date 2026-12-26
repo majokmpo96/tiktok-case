@@ -21,7 +21,7 @@ export const RADIUS = 58;
 export type Layout = { top: number; hookTop: number; fitW: number; fitH: number; phoneY: number; zoom: number; enter: number; slide: "x" | "y" | "none" };
 export const LAYOUTS: Record<TemplateId, Layout> = {
   steps: { top: 420, hookTop: 1060, fitW: 780, fitH: 1230, phoneY: 480, zoom: 1.6, enter: 0, slide: "x" },
-  "in-use": { top: 330, hookTop: 330, fitW: 900, fitH: 1520, phoneY: 360, zoom: 1, enter: 0, slide: "y" },
+  "in-use": { top: 330, hookTop: 330, fitW: 900, fitH: 1240, phoneY: 420, zoom: 1.5, enter: 0, slide: "y" },
   everyday: { top: 470, hookTop: H, fitW: 660, fitH: 1160, phoneY: 560, zoom: 1, enter: 20, slide: "none" },
 };
 export const layoutOf = (t: TemplateId = "steps") => LAYOUTS[t];
@@ -94,7 +94,8 @@ export function stepBeats(step: Step, template: TemplateId = "steps") {
 
 export function stepRect(a: Asset, step: Step, t: number, template: TemplateId = "steps", photo: Photo | null = null): Rect {
   const L = layoutOf(template), b = baseRect(a, template), k = stepBeats(step, template);
-  if (photo) { const r = photoRect(a, photo.screen), dy = photoDrop(t, k.enter); return { ...r, y: r.y + dy }; }
+  // Photo moments cut straight in, like footage, and hold still so the UI stays sharp.
+  if (photo) return photoRect(a, photo.screen);
   if (k.enter) {
     if (t >= k.enter + 12) return b;
     return { ...b, y: mix(H + 60, b.y, ease((t - k.enter) / 12)) };

@@ -132,7 +132,7 @@ export function compile(input: unknown, base: Plan, c: Catalog): Plan {
   ]);
   const n = d.steps.length;
   const plan = planSchema.parse({
-    template: base.template, skin: base.skin, hands: base.hands, photos: base.photos, brand: { ...base.brand }, brief: base.brief,
+    template: base.template, skin: base.skin, hands: base.hands, photos: base.photos, story: base.story, brand: { ...base.brand }, brief: base.brief,
     hook: { text: d.hook, duration: time[0] },
     steps: d.steps.map((s, i) => {
       const from = screen(s.screen), e = from.elements.find((x) => x.id === s.tap);

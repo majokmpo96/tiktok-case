@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: { cases: ["clean price", "button", "colour text"] }
+      matrix: { cases: ["clean price", "button", "colour text", "in-use clean price", "in-use button text", "everyday clean colour"] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

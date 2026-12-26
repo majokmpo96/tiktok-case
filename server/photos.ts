@@ -89,6 +89,31 @@ function despill(px: Buffer, w: number, h: number, box: { x: number; y: number; 
 
 export type ScenePhoto = Plan["photos"][number];
 
+/** A photo of the problem the app solves: no phone, no faces. */
+export function storyPrompt(scene: string) {
+  return [
+    `Photorealistic vertical smartphone photo, candid point-of-view shot: ${scene}.`,
+    "Show hands, arms or the space, never a face or a recognisable person. No phone screen, no text, no logos, no brand names.",
+    "Natural light, real textures, slightly imperfect handheld framing like a TikTok video still, 9:16.",
+  ].join(" ");
+}
+
+/** Two beats for the story's opening, from the hook. The sample app passes its own. */
+export const storyScenes = (plan: Plan) => [
+  `the everyday problem behind this line, shown as a real moment: "${plan.hook.text}". Context: ${plan.brief.slice(0, 300) || plan.brand.name}`,
+  `the same moment a second later, from a different angle, the problem is obvious and a little frustrating: "${plan.hook.text}"`,
+];
+
+async function makeStory(scene: string, signal: AbortSignal): Promise<{ file: string }> {
+  const text = storyPrompt(scene);
+  const id = createHash("sha256").update(MODELS[0] + text).digest("hex").slice(0, 20);
+  const file = `photos/${id}.jpg`;
+  try { await readFile(abs(file)); return { file }; } catch { /* not made yet */ }
+  const raw = await callGemini(text, signal);
+  await once(file, (tmp) => sharp(raw).rotate().resize(W, H, { fit: "cover" }).removeAlpha().jpeg({ quality: 86 }).toFile(tmp));
+  return { file };
+}
+
 /** One photo. Same prompt, same photo: results are kept, so asking again costs nothing. */
 export async function makePhoto(skin: Skin, setting: string, caption: string, signal: AbortSignal): Promise<ScenePhoto> {
   const text = prompt(skin, setting, caption);
@@ -110,17 +135,19 @@ export async function makePhoto(skin: Skin, setting: string, caption: string, si
   throw new PhotoFailed("Gemini's photos didn't show a clean, upright phone screen.");
 }
 
-/** A photo for each step and one for the reward, made side by side. */
-export async function photosFor(plan: Plan, onDone: (n: number, of: number) => void): Promise<ScenePhoto[]> {
+/** The story's opening photos, then a phone photo for each step and one for the reward, made side by side. */
+export async function photosFor(plan: Plan, onDone: (n: number, of: number) => void, scenes = storyScenes(plan)): Promise<{ photos: ScenePhoto[]; story: { file: string }[] }> {
   const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 180_000);
   const jobs = [...plan.steps.map((s) => s.caption), plan.reward.text];
+  const of = jobs.length + scenes.length;
   let done = 0;
+  const tick = <T,>(x: T) => { onDone(++done, of); return x; };
   try {
-    return await Promise.all(jobs.map(async (caption, i) => {
-      const p = await makePhoto(plan.skin, SETTINGS[i % SETTINGS.length], caption, ctrl.signal);
-      onDone(++done, jobs.length);
-      return p;
-    }));
+    const [story, photos] = await Promise.all([
+      Promise.all(scenes.map((scene) => makeStory(scene, ctrl.signal).then(tick))),
+      Promise.all(jobs.map((caption, i) => makePhoto(plan.skin, SETTINGS[i % SETTINGS.length], caption, ctrl.signal).then(tick))),
+    ]);
+    return { photos, story };
   } catch (e) {
     ctrl.abort();
     if (e instanceof PhotoFailed) throw e;

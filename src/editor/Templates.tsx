@@ -1,5 +1,5 @@
 import { Player } from "@remotion/player";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { FPS, H, W, type TemplateId } from "../plan";
 import type { Home } from "../state";
 import { TEMPLATES } from "../templates";
@@ -7,8 +7,11 @@ import { totalFrames } from "../timeline";
 import { Ad } from "../video/Ad";
 import { api, go, json } from "./api";
 
-export function Templates({ home, fail }: { home: Home | null; fail: (e: unknown) => void }) {
+export function Templates({ home, fail, reload }: { home: Home | null; fail: (e: unknown) => void; reload: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
+  // The story preview's Gemini photos are made once on the server; check back until they are ready.
+  const waiting = !!home?.photosReady && !!home.sample && !home.sample.plans.everyday.photos.length;
+  useEffect(() => { if (!waiting) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [waiting, reload]);
   const start = async (template: TemplateId, sample: boolean) => {
     setBusy(template + sample);
     try { const { id } = await api<{ id: string }>("/api/projects", json("POST", { template, sample })); go(`/p/${id}/references`); }
@@ -20,9 +23,10 @@ export function Templates({ home, fail }: { home: Home | null; fail: (e: unknown
       <div className="templates">
         {TEMPLATES.map((t) => {
           const plan = home?.sample?.plans[t.id];
+          const noPhotos = t.id === "everyday" && plan && !plan.photos.length;
           return (
             <article className="template" key={t.id}>
-              <div className="preview">{plan && home?.sample ? <Player component={Ad} inputProps={{ plan, assets: home.sample.assets }} durationInFrames={totalFrames(plan)} fps={FPS} compositionWidth={W} compositionHeight={H}
+              <div className="preview">{noPhotos ? <div className="loading center">{home?.photosReady ? "Making a realistic preview with Gemini… about a minute" : "This format needs a Gemini API key on the server (GEMINI_API_KEY)."}</div> : plan && home?.sample ? <Player component={Ad} inputProps={{ plan, assets: home.sample.assets }} durationInFrames={totalFrames(plan)} fps={FPS} compositionWidth={W} compositionHeight={H}
                 style={{ width: "100%", height: "100%" }} controls loop autoPlay initiallyMuted acknowledgeRemotionLicense /> : <div className="loading">Loading preview…</div>}</div>
               <div className="info">
                 <h3>{t.name}</h3><p className="tagline">{t.tagline}</p><p>{t.description}</p>
@@ -37,7 +41,7 @@ export function Templates({ home, fail }: { home: Home | null; fail: (e: unknown
           );
         })}
       </div>
-      <p className="note center">Previews use Reloop, a fictional app. Your screens replace it in the next step.</p>
+      <p className="note center">Previews use Reloop, a fictional app. Your screens replace it in the next step. The story format\u2019s photos are made with Gemini and contain no app UI.</p>
     </div>
   );
 }

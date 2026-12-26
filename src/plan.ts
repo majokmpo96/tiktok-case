@@ -27,6 +27,8 @@ export const planSchema = z.strictObject({
     file: z.string().regex(/^photos\/[\w-]+\.jpg$/),
     screen: z.strictObject({ x: z.number().int().min(0).max(W), y: z.number().int().min(0).max(H), w: z.number().int().min(200).max(W), h: z.number().int().min(300).max(H) }),
   })).max(6).default([]),
+  /** Everyday template: photos of the problem (no phone, no faces) that open the story, made on the server. */
+  story: z.array(z.strictObject({ file: z.string().regex(/^photos\/[\w-]+\.jpg$/) })).max(2).default([]),
   brand: z.strictObject({ name: z.string().max(30), primary: hex, ink: hex, stage: hex }),
   hook: z.strictObject({ text: z.string().max(80), duration: z.number().min(2).max(5) }),
   steps: z

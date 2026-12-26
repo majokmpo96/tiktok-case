@@ -102,16 +102,12 @@ export function References({ p, plan, edit, setProject, fail, flush }: Props) {
           <label>Button<input type="color" list="guide-colors" value={plan.cta.color} onChange={(e) => patch("cta", { color: e.target.value })} /></label>
         </div>
         {p.template === "everyday" && <>
-          <fieldset className="skins"><legend>Hands</legend>
-            <label className="skin"><input type="radio" name="hands" checked={plan.hands === "photo"} disabled={!p.photosReady} onChange={() => edit({ ...plan, hands: "photo" })} />Realistic photos (Gemini)</label>
-            <label className="skin"><input type="radio" name="hands" checked={plan.hands === "illustrated"} onChange={() => edit({ ...plan, hands: "illustrated" })} />Illustrated</label>
-          </fieldset>
           <fieldset className="skins"><legend>Skin tone</legend>
             {(Object.keys(SKINS) as Skin[]).map((s) => <label key={s} className="skin"><input type="radio" name="skin" checked={plan.skin === s} onChange={() => edit({ ...plan, skin: s })} /><span style={{ background: SKINS[s][0] }} />{s[0].toUpperCase() + s.slice(1)}</label>)}
           </fieldset>
           <p className="note">{p.photosReady
-            ? "Gemini makes a photo of hands holding a phone with a blank green screen for each moment. Your real screens are placed on that green screen by code: Gemini never draws your app."
-            : "Realistic photos need a Gemini API key on the server (GEMINI_API_KEY)."}</p>
+            ? "Gemini makes real-looking photos: the problem scenes, then hands holding a phone with a blank green screen. Your real screens are placed on that green screen by code: Gemini never draws your app. No faces."
+            : "This format needs a Gemini API key on the server (GEMINI_API_KEY) for its photos."}</p>
         </>}
       </section>}
 

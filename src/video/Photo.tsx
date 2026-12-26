@@ -25,3 +25,12 @@ export const TapRing: React.FC<{ t: number; tap: number; target: { x: number; y:
   const r = 26 + p * 46;
   return <div style={{ position: "absolute", left: target.x - r, top: target.y - r, width: 2 * r, height: 2 * r, borderRadius: 999, border: "6px solid rgba(255,255,255,.95)", opacity: 1 - p, boxShadow: "0 0 0 3px rgba(0,0,0,.25)" }} />;
 };
+
+/** A full-frame photo of the problem, with a slow push-in. It has no phone and no app in it. */
+export const StoryPhoto: React.FC<{ file: string; t: number; frames: number }> = ({ file, t, frames }) => {
+  const k = 1.04 + 0.08 * Math.min(1, Math.max(0, t / frames));
+  return <>
+    <Img src={file} style={{ position: "absolute", left: 0, top: 0, width: W, height: H, transform: `scale(${k})` }} />
+    <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: 900, background: "linear-gradient(180deg, rgba(0,0,0,.55) 0%, rgba(0,0,0,0) 100%)" }} />
+  </>;
+};

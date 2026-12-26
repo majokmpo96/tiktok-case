@@ -19,7 +19,7 @@ import { demoMetrics } from "./metrics";
 import { PhotoFailed, geminiKey, photosFor } from "./photos";
 import { runQa } from "./qa";
 import { prepare, render, storyboard } from "./render";
-import { SAMPLE_FILES, samplePlan } from "./sample";
+import { SAMPLE_FILES, SAMPLE_STORY, samplePlan } from "./sample";
 import { DAMAGES, damage, type Damage } from "./simulate";
 
 // Hosted copies set REQUIRE_PASSWORD, so one can never go online open to anyone.
@@ -81,6 +81,18 @@ const guideUpload = multer({ dest: path.join(tmpdir(), "ui-uploads"), limits: { 
 /* ---------- Sample app, used for template previews and the "try with the sample app" start. ---------- */
 let sample: Asset[] | null = null;
 const loadSample = async () => (sample ??= await Promise.all(SAMPLE_FILES.map(([f, m]) => ingest(path.resolve("demo/screens", f), f, m))));
+// With a Gemini key, the story template's preview uses real-looking photos. Made once; kept on disk.
+let samplePhotos: Pick<Plan, "photos" | "story"> | null = null, sampleStarted = false;
+const startSamplePhotos = (list: Asset[]) => {
+  if (sampleStarted || !geminiKey()) return;
+  sampleStarted = true;
+  const plan = { ...samplePlan(list, "everyday"), hands: "photo" as const };
+  photosFor(plan, () => {}, SAMPLE_STORY).then((x) => { samplePhotos = x; }).catch((e) => { console.error("Sample photos:", e instanceof Error ? e.message : e); sampleStarted = false; });
+};
+const samplePlans = (list: Asset[]) => Object.fromEntries(TEMPLATE_IDS.map((t) => {
+  const plan = samplePlan(list, t);
+  return [t, t === "everyday" && samplePhotos ? { ...plan, hands: "photo", ...samplePhotos } : plan];
+})) as Record<TemplateId, Plan>;
 const withUrl = (a: Asset) => ({ ...a, url: `/files/${a.master}` });
 
 /* ---------- Helpers ---------- */
@@ -90,7 +102,7 @@ const busy = (p: Project) => (p.job && !p.job.finishedAt) || p.versions.some((v)
 const same = (a: Plan | null, b: Plan | null) => JSON.stringify(a) === JSON.stringify(b);
 const screens = (p: Project) => Object.values(p.assets);
 const blank = (name: string, template: TemplateId, accent?: string | null): Plan => ({
-  template, skin: "medium", hands: geminiKey() ? "photo" : "illustrated", photos: [],
+  template, skin: "medium", hands: "photo", photos: [], story: [],
   brand: { name: name.slice(0, 30), primary: accent ?? "#E8472B", ink: "#161616", stage: "#EDEDED" },
   hook: { text: "Your hook goes here", duration: 3 },
   steps: [], reward: { text: "Done!", subtext: "", effect: "confetti", assetId: null, duration: 3 },
@@ -134,9 +146,10 @@ const touch = async (p: Project) => { p.updatedAt = now(); await save(); };
 /* ---------- Home and projects ---------- */
 app.get("/api/home", async (_q, r) => {
   const list = await loadSample().catch(() => null);
+  if (list) startSamplePhotos(list);
   const home: Home = {
     projects: [...db.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(summary), integration: db.integration, agentReady: !!process.env.ANTHROPIC_API_KEY, photosReady: !!geminiKey(),
-    sample: list && { assets: Object.fromEntries(list.map((a) => [a.id, withUrl(a)])), plans: Object.fromEntries(TEMPLATE_IDS.map((t) => [t, samplePlan(list, t)])) as Record<TemplateId, Plan> },
+    sample: list && { assets: Object.fromEntries(list.map((a) => [a.id, withUrl(a)])), plans: samplePlans(list) },
   };
   r.json(home);
 });
@@ -232,23 +245,23 @@ app.put("/api/projects/:id/plan", async (q, r) => {
 /** Everyday template with realistic hands: one Gemini photo per moment. On failure, illustrated hands. */
 async function withPhotos(plan: Plan, job: Job): Promise<Plan> {
   if (plan.template !== "everyday" || plan.hands !== "photo") return plan;
-  if (!geminiKey()) { job.log.push({ kind: "info", text: "No Gemini key on the server, so the hands are illustrated." }); return { ...plan, hands: "illustrated", photos: [] }; }
-  job.log.push({ kind: "info", text: `Making ${plan.steps.length + 1} realistic photos with Gemini…` });
+  if (!geminiKey()) { job.log.push({ kind: "info", text: "No Gemini key on the server, so the hands are illustrated." }); return { ...plan, hands: "illustrated", photos: [], story: [] }; }
+  job.log.push({ kind: "info", text: `Making ${plan.steps.length + 3} realistic photos with Gemini…` });
   try {
-    const photos = await photosFor(plan, (n, of) => job.log.push({ kind: "info", text: `Photo ${n} of ${of} ready` }));
-    return planSchema.parse({ ...plan, photos });
+    const { photos, story } = await photosFor(plan, (n, of) => job.log.push({ kind: "info", text: `Photo ${n} of ${of} ready` }));
+    return planSchema.parse({ ...plan, photos, story });
   } catch (e) {
     if (!(e instanceof PhotoFailed)) console.error(e);
     job.log.push({ kind: "info", text: `Realistic hands skipped: ${e instanceof PhotoFailed ? e.message : "the photos failed."}` });
-    return { ...plan, hands: "illustrated", photos: [] };
+    return { ...plan, hands: "illustrated", photos: [], story: [] };
   }
 }
 
 /* ---------- Generate: the agent writes the ad, or the template's placeholders fill it without a key ---------- */
 const GUIDANCE: Record<TemplateId, string> = {
-  steps: "Captions are short instructions, like 'Snap a photo'.",
-  "in-use": "Write like a creator narrating their own screen, first person and lower case, for example 'pricing it at $45'. The hook can start with 'POV:'.",
-  everyday: "Each caption names a moment of an ordinary day and what the app does in it, for example 'On the bus. Price set.' The hook sets the scene of the day.",
+  steps: "The hook promises a result in the form 'How to <result>', for example 'How to sell clothes you never wear'. Captions are short instructions, like 'Snap a photo'. Use 3 steps when the screens allow it.",
+  "in-use": "A creator reviewing the app on their own screen: first person, lower case, casual, for example hook 'i tried selling my jacket on this app' and captions 'two quick pics', 'set it at $45'. Show the whole flow, using every useful screen. The reward is the verdict, for example 'ok this actually worked'. Never invent ratings, numbers or claims.",
+  everyday: "A short story: the hook names an everyday problem people recognise, for example 'Closet full. Nothing to wear.' Captions then tell how the app solved it, for example 'So I sold what I never wear'.",
 };
 const jpegOf = async (a: Asset) => (await sharp(a.kind === "image" ? abs(a.master) : await frameAt(abs(a.master), 0)).resize({ width: 900, height: 1100, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer()).toString("base64");
 const files = `${internal}/files/`;

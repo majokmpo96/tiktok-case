@@ -4,14 +4,15 @@ import { createRoot } from "react-dom/client";
 import type { Plan } from "../plan";
 import type { Home, ProjectView } from "../state";
 import { Detail, History } from "./History";
+import { Home as HomePage } from "./Home";
 import { References } from "./References";
 import { Review } from "./Review";
 import { Templates } from "./Templates";
 import { api, go, json } from "./api";
 
 const useRoute = () => {
-  const [hash, setHash] = useState(location.hash.slice(1) || "/new");
-  useEffect(() => { const on = () => setHash(location.hash.slice(1) || "/new"); addEventListener("hashchange", on); return () => removeEventListener("hashchange", on); }, []);
+  const [hash, setHash] = useState(location.hash.slice(1) || "/");
+  useEffect(() => { const on = () => setHash(location.hash.slice(1) || "/"); addEventListener("hashchange", on); return () => removeEventListener("hashchange", on); }, []);
   return hash.split("/").filter(Boolean);
 };
 
@@ -50,22 +51,28 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), []);
   const loadHome = useCallback(() => api<Home>("/api/home").then(setHome).catch(fail), [fail]);
-  useEffect(() => { if (route[0] === "new" || route[0] === "history") loadHome(); }, [route[0], route[1], loadHome]);
+  useEffect(() => { loadHome(); }, [route[0], route[1], route[2], loadHome]);
   const [section, id, sub] = route;
+  const finished = !!home?.projects.some((p) => p.status === "exported" || p.status === "published");
   const steps = [["new", "Template"], ["references", "References"], ["generate", "Generate"], ["review", "Review"]];
   const at = section === "new" ? 0 : section === "p" ? (sub === "references" ? 1 : 3) : -1;
   return (
     <div className="shell">
       <header>
-        <h1>Creative Studio <span>for Apps</span></h1>
+        <h1><a href="#/" aria-label="Creative Studio for Apps, home">Creative Studio <span>for Apps</span></a></h1>
         {at >= 0 && <ol className="stepper" aria-label="Progress">{steps.map(([k, label], i) => <li key={k} className={i < at ? "done" : i === at ? "now" : ""} aria-current={i === at ? "step" : undefined}>{i + 1}. {label}</li>)}</ol>}
-        <nav><button className={`btn ${section === "new" ? "go" : "dark"}`} onClick={() => go("/new")}>New video</button><button className={`btn ${section === "history" ? "go" : "dark"}`} onClick={() => go("/history")}>History</button></nav>
+        <nav>
+          {/* Offered once a video is finished, to start the next one. */}
+          {finished && section !== "new" && section !== undefined && <button className="btn go" onClick={() => go("/new")}>New video</button>}
+          <button className={`btn ${section === "history" ? "light" : "dark"}`} onClick={() => go("/history")}>History</button>
+        </nav>
       </header>
       <div className="content">
         {section === "p" && id ? <ProjectPage key={id} id={id} page={sub ?? "review"} fail={fail} />
           : section === "history" && id ? <DetailPage id={id} fail={fail} />
           : section === "history" ? <History home={home} setIntegration={(integration) => setHome((h) => h && { ...h, integration })} fail={fail} />
-          : <Templates home={home} fail={fail} />}
+          : section === "new" ? <Templates home={home} fail={fail} reload={loadHome} />
+          : <HomePage home={home} />}
       </div>
       <footer>Independent concept, not a TikTok product. App UI is never redrawn: every video is checked against your original files.</footer>
       {error && <div className="toast" role="alert"><span>{error}</span><button onClick={() => setError(null)}>Dismiss</button></div>}

@@ -142,3 +142,30 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-nu
   header nav { margin-left: 0; } .timeline li { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* Home */
+header h1 a { color: inherit; text-decoration: none; }
+.btn.light { background: var(--white); color: var(--black); }
+.home { display: grid; }
+.hero { max-width: 1240px; margin: 0 auto; padding: 56px 24px 40px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 48px; align-items: center; width: 100%; }
+.hero h2 { font-size: clamp(40px, 5.2vw, 72px); margin-bottom: 20px; }
+.hero .lede { font-size: 18px; color: #3d3d3d; max-width: 600px; margin-bottom: 26px; }
+.hero .row { margin-bottom: 14px; }
+.hero-phone { justify-self: center; width: min(360px, 100%); aspect-ratio: 9 / 16; border-radius: 34px; overflow: hidden; background: var(--black); border: 10px solid var(--black); box-shadow: 0 30px 80px rgba(0,0,0,.25); }
+.band { max-width: 1240px; margin: 0 auto; padding: 36px 24px; width: 100%; display: grid; gap: 18px; }
+.band h3 { font-size: clamp(24px, 2.6vw, 34px); }
+.band.dark { max-width: none; background: var(--black); color: var(--white); padding: 48px max(24px, calc((100% - 1192px) / 2)); }
+.formats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.format { all: unset; box-sizing: border-box; cursor: pointer; border: 1px solid var(--light); border-radius: 16px; padding: 22px; display: grid; gap: 8px; align-content: start; }
+.format:hover { border-color: var(--black); } .format:focus-visible { outline: 3px solid var(--glint); }
+.format b { font-size: 21px; } .format .tag { font-weight: 700; color: var(--blaze); } .format span:last-child { color: var(--grey); font-size: 14px; }
+.num { width: 34px; height: 34px; border-radius: 99px; background: var(--black); color: var(--white); display: grid; place-items: center; font-weight: 800; font-size: 15px; }
+.how { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.how li { display: grid; gap: 8px; align-content: start; background: #f6f6f6; border-radius: 16px; padding: 20px; } .how b { font-size: 17px; } .how span:last-child { color: var(--grey); font-size: 14px; }
+.promises { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; } .promises b { display: block; font-size: 19px; margin-bottom: 8px; color: var(--glint); } .promises span { color: #c9c9c9; }
+.recent { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.card { all: unset; box-sizing: border-box; cursor: pointer; display: flex; gap: 12px; border: 1px solid var(--light); border-radius: 14px; padding: 12px; align-items: center; }
+.card:hover { border-color: var(--black); } .card:focus-visible { outline: 3px solid var(--glint); }
+.card img, .card .ph { width: 40px; height: 72px; object-fit: cover; object-position: top; border-radius: 6px; background: var(--light); flex: none; }
+.card b { display: block; } .card span { display: block; font-size: 12px; color: var(--grey); }
+@media (max-width: 900px) { .hero { grid-template-columns: 1fr; } .formats, .how, .promises, .recent { grid-template-columns: 1fr; } }

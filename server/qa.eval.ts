@@ -16,7 +16,11 @@ const base = `http://localhost:${(files.address() as any).port}/files/`;
 const [list] = await Promise.all([Promise.all(SAMPLE_FILES.map(([f, m]) => ingest(path.resolve("demo/screens", f), f, m))), prepare()]);
 for (const a of list) console.log(a.name, `${a.width}x${a.height}`, "tap", a.suggestedTap && [a.suggestedTap.x.toFixed(2), a.suggestedTap.y.toFixed(2)].join(","), a.words.length + " words", a.warnings.join(" "));
 const assets = Object.fromEntries(list.map((a) => [a.id, a]));
-const plan = samplePlan(list);
+// A template name among the arguments picks the template; the rest are cases.
+const args = process.argv.slice(2);
+const tpl = (["steps", "in-use", "everyday"] as const).find((t) => args.includes(t)) ?? "steps";
+const plan = samplePlan(list, tpl);
+console.log("template:", tpl);
 const cases = ["clean", ...DAMAGES] as const;
 let bad = 0;
 const one = async (c: (typeof cases)[number]) => {
@@ -32,7 +36,7 @@ const one = async (c: (typeof cases)[number]) => {
   console.log("  worst tile:", q.checkpoints.map((x) => `${x.label} ${x.worst}`).join(" | "));
   for (const f of q.findings) console.log(`  [${f.status}] ${f.where}: ${f.title}`);
 };
-const only = process.argv.slice(2);
+const only = args.filter((a) => a !== tpl);
 for (const c of cases) if (!only.length || only.includes(c)) await one(c);
 await closeOcr(); files.close();
 console.log(`\n${bad ? bad + " wrong" : "all correct"} in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
