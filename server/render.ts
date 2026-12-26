@@ -10,7 +10,9 @@ import { abs } from "./media";
 const preinstalled = "/opt/pw-browsers/chromium_headless_shell";
 const browserExecutable = process.env.BROWSER_EXECUTABLE ?? (existsSync(preinstalled) ? preinstalled : null);
 let site: Promise<string> | null = null;
-export const prepare = () => (site ??= bundle({ entryPoint: path.resolve("src/video/index.tsx") }));
+// Images bundle the video code when they are built (server/bundle.ts). Elsewhere it is bundled on first use.
+const prebuilt = process.env.REMOTION_BUNDLE && existsSync(path.join(process.env.REMOTION_BUNDLE, "index.html")) ? path.resolve(process.env.REMOTION_BUNDLE) : null;
+export const prepare = () => (site ??= prebuilt ? Promise.resolve(prebuilt) : bundle({ entryPoint: path.resolve("src/video/index.tsx") }));
 
 export async function render(props: AdProps, out: string, onProgress: (p: number) => void) {
   const serveUrl = await prepare();

@@ -3,3 +3,4 @@ dist
 data
 out
 .env*
+remotion-bundle
