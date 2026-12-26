@@ -35,7 +35,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { size: "1 CPU, 2 GB", cpus: 1, memory: 2g, tabs: 1 }
           - { size: "2 CPU, 4 GB", cpus: 2, memory: 4g, tabs: 2 }
     timeout-minutes: 12
     steps:

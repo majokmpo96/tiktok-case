@@ -15,7 +15,7 @@ Independent interview concept. Not a TikTok product.
 
 Open http://localhost:4300. Without a key everything works except the agent. The first render downloads a headless Chromium.
 
-**On a server:** the `Dockerfile` runs the app and refuses to start without `APP_PASSWORD`. Set `DATA_DIR` to a persistent disk to keep projects between restarts.
+**On a server:** the `Dockerfile` runs the app on a machine with at least 4 GB of memory and refuses to start without `APP_PASSWORD`. Set `DATA_DIR` to a persistent disk to keep projects between restarts.
 
 **From GitHub Actions:** add `ANTHROPIC_API_KEY` as an Actions secret and run "Make an ad with the live agent". The video and the agent's log are attached to the run.
 

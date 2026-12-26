@@ -11,7 +11,7 @@ RUN npm ci
 RUN node -e "import('@remotion/renderer').then((r) => r.ensureBrowser())"
 COPY . .
 RUN npm run build
-# Sized for 2 GB of memory. Raise them together with the server.
+# Needs at least 4 GB of memory: a render peaked at 2.6 GB in testing, and 2 GB ran out.
 ENV PORT=4300 REQUIRE_PASSWORD=1 RENDER_CONCURRENCY=1 OCR_WORKERS=1 VIDEO_CACHE_MB=128
 EXPOSE 4300
 CMD ["npm", "start"]
