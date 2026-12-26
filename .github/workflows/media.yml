@@ -22,7 +22,11 @@ jobs:
         run: |
           if [ -z "$GEMINI_API_KEY" ]; then echo "::error::Add GEMINI_API_KEY under Settings > Secrets and variables > Actions."; exit 1; fi
           npx tsx server/make-media.ts
-        env: { GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }}", FORCE: "${{ inputs.force && '1' || '0' }}", DATA_DIR: "${{ runner.temp }}/data" }
+        env: { GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }}", FORCE: "${{ inputs.force && '1' || '0' }}", DATA_DIR: "${{ runner.temp }}/data", PHOTO_REJECTS: "${{ runner.temp }}/rejects" }
+      - name: Keep the photos that were thrown away, for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: rejected-photos, path: "${{ runner.temp }}/rejects", if-no-files-found: ignore }
       - name: Redraw the sample app's screens with the product photos
         run: npx tsx demo/make.ts
       - name: Render the preview videos

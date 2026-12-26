@@ -105,10 +105,29 @@ const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((ok, no) =>
   const t = setTimeout(ok, ms); signal.addEventListener("abort", () => { clearTimeout(t); no(Object.assign(new Error("aborted"), { name: "AbortError" })); }, { once: true });
 });
 
+/** The video models this key can use, newest first, when none of the known names is offered. */
+let found: string[] | null = null;
+async function veoModels(signal: AbortSignal): Promise<string[]> {
+  if (found) return found;
+  const names: string[] = [];
+  let page = "";
+  do {
+    const r = await fetch(`${ENDPOINT}/v1beta/models?pageSize=1000${page ? `&pageToken=${page}` : ""}`, { signal, headers: { "x-goog-api-key": geminiKey() } });
+    if (!r.ok) break;
+    const body: any = await r.json();
+    for (const m of body.models ?? []) if (/veo/i.test(m.name) && (m.supportedGenerationMethods ?? []).includes("predictLongRunning")) names.push(String(m.name).replace(/^models\//, ""));
+    page = body.nextPageToken ?? "";
+  } while (page);
+  const rank = (n: string) => (/fast/.test(n) ? 0 : 1) - parseFloat(n.match(/veo-(\d+(?:\.\d+)?)/)?.[1] ?? "0") * 10;
+  return (found = names.sort((a, b) => rank(a) - rank(b)));
+}
+
 export async function callVeo(text: string, signal: AbortSignal): Promise<Buffer> {
   const headers = { "content-type": "application/json", "x-goog-api-key": geminiKey() };
   let last = "";
-  for (const model of VEO) {
+  const tried = new Set<string>();
+  for (let list = VEO, round = 0; round < 2; round++, list = (await veoModels(signal)).filter((m) => !tried.has(m))) for (const model of list) {
+    tried.add(model);
     // Four seconds is plenty for a beat of the hook; if a model doesn't take that setting, ask for its default.
     let op: any = null;
     for (const parameters of [{ aspectRatio: "9:16", durationSeconds: 4, negativePrompt: NEGATIVE }, { aspectRatio: "9:16", negativePrompt: NEGATIVE }]) {
@@ -135,7 +154,7 @@ export async function callVeo(text: string, signal: AbortSignal): Promise<Buffer
     if (!v.ok) await refusal(v, "Veo");
     return Buffer.from(await v.arrayBuffer());
   }
-  throw new PhotoFailed(`${last}. Set VEO_MODEL to a video model your key can use.`);
+  throw new PhotoFailed(`${last || "No Veo model is offered to this key"}. Set VEO_MODEL to a video model your key can use.`);
 }
 const NEGATIVE = "faces, recognisable people, text, captions, subtitles, logos, brand names, phone screens, watermarks";
 
@@ -203,12 +222,13 @@ export async function makePhoto(skin: Skin, setting: string, caption: string, si
   const id = createHash("sha256").update(MODELS[0] + text).digest("hex").slice(0, 20);
   const file = `photos/${id}.jpg`, meta = `photos/${id}.json`;
   try { return JSON.parse(await readFile(abs(meta), "utf8")); } catch { /* not made yet */ }
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const raw = await callGemini(text + (attempt ? " The phone must be perfectly upright and facing the camera." : ""), signal);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const raw = await callGemini(text + (attempt ? " The phone must be perfectly upright, facing the camera straight on, with the whole green screen visible and no finger on it." : ""), signal);
     // Whatever size comes back, it is cropped to fill 1080 × 1920.
     const { data } = await sharp(raw).rotate().resize(W, H, { fit: "cover" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
     const box = findScreen(data, W, H);
-    if (!box) continue;
+    // PHOTO_REJECTS=<folder> keeps each photo that was thrown away, to see why.
+    if (!box) { if (process.env.PHOTO_REJECTS) await sharp(raw).jpeg({ quality: 70 }).toFile(`${process.env.PHOTO_REJECTS}/${id}-${attempt}.jpg`).catch(() => {}); continue; }
     despill(data, W, H, box);
     const screen = { x: box.x, y: box.y, w: box.w, h: box.h };
     await once(file, (tmp) => sharp(data, { raw: { width: W, height: H, channels: 3 } }).jpeg({ quality: 88 }).toFile(tmp));

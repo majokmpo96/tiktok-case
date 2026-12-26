@@ -37,9 +37,12 @@ for (const [name, aspect, prompt, shape] of stills) {
 if (!existsSync(path.join(out, "sample.json")) || force) {
   const fake = ["a", "b", "c", "d"].map((id) => ({ id, suggestedTap: null })) as unknown as Parameters<typeof samplePlan>[0];
   const plan = { ...samplePlan(fake, "everyday"), hands: "photo" as const };
-  const made = await photosFor(plan, (n, of) => console.log(`sample media ${n} of ${of}`), SAMPLE_STORY);
-  for (const { file } of [...made.photos, ...made.story]) await copyFile(abs(file), path.join(out, path.basename(file)));
-  await writeFile(path.join(out, "sample.json"), JSON.stringify(made, null, 1));
-  console.log("story:", made.story.map((s) => s.file).join(", "));
+  if (process.env.PHOTO_REJECTS) await mkdir(process.env.PHOTO_REJECTS, { recursive: true });
+  const made = await photosFor(plan, (n, of) => console.log(`sample media ${n} of ${of}`), SAMPLE_STORY).catch((e: Error) => {
+    // Keep what was made: the stills are still committed, and the story preview waits for the next run.
+    console.error("::warning::Story sample not made:", e.message); return null;
+  });
+  if (made) for (const { file } of [...made.photos, ...made.story]) await copyFile(abs(file), path.join(out, path.basename(file)));
+  if (made) { await writeFile(path.join(out, "sample.json"), JSON.stringify(made, null, 1)); console.log("story:", made.story.map((s) => s.file).join(", ")); }
 } else console.log("kept sample.json");
 console.log((await readdir(out)).join("\n"));
