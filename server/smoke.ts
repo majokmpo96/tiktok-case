@@ -6,8 +6,8 @@ import http from "node:http";
 const url = process.env.APP_URL ?? "http://127.0.0.1:4300", t0 = Date.now();
 const headers = { "content-type": "application/json", authorization: "Basic " + Buffer.from(`demo:${process.env.APP_PASSWORD ?? ""}`).toString("base64") };
 const secs = () => `${((Date.now() - t0) / 1000).toFixed(0)}s`;
-const wait = async <T,>(what: string, limit: number, f: () => Promise<T | false>): Promise<T> => {
-  for (const end = Date.now() + limit * 1000; Date.now() < end; await new Promise((r) => setTimeout(r, 1000))) { const v = await f().catch(() => false as const); if (v) return v; }
+const wait = async <T,>(what: string, limit: number, f: () => Promise<T | false>, booting = false): Promise<T> => {
+  for (const end = Date.now() + limit * 1000; Date.now() < end; await new Promise((r) => setTimeout(r, 1000))) { const v = await f().catch((e) => { if (!booting) throw new Error(`The server stopped responding during ${what} at ${secs()}`, { cause: e }); return false as const; }); if (v) return v; }
   throw new Error(`Timed out waiting for ${what}`);
 };
 
@@ -24,7 +24,7 @@ const api = http.createServer((q, r) => { q.resume().on("end", () => {
 const get = async (p: string): Promise<any> => (await fetch(url + p, { headers })).json();
 const post = async (p: string): Promise<any> => { const r = await fetch(url + p, { method: "POST", headers, body: "{}" }); const j = await r.json(); assert.ok(r.ok, JSON.stringify(j)); return j; };
 
-await wait("the server", 60, async () => (await fetch(url + "/healthz")).ok);
+await wait("the server", 60, async () => (await fetch(url + "/healthz")).ok, true);
 if (process.env.APP_PASSWORD) for (const p of ["/", "/api/state", "/files/state.json"]) assert.equal((await fetch(url + p)).status, 401, `${p} without a password`);
 assert.equal((await fetch(url + "/api/agent", { method: "POST", headers: { ...headers, "sec-fetch-site": "cross-site" }, body: "{}" })).status, 403);
 console.log("up and locked", secs());

@@ -17,7 +17,7 @@ let pool: Promise<Scheduler> | null = null;
 const ocrPool = () => (pool ??= (async () => {
   const s = createScheduler();
   const langPath = path.join(path.dirname(require.resolve("@tesseract.js-data/eng/package.json")), "4.0.0_best_int");
-  const workers = await Promise.all(Array.from({ length: 3 }, () => createWorker("eng", 1, { langPath, cacheMethod: "none" })));
+  const workers = await Promise.all(Array.from({ length: Number(process.env.OCR_WORKERS ?? 3) }, () => createWorker("eng", 1, { langPath, cacheMethod: "none" })));
   workers.forEach((w) => s.addWorker(w));
   return s;
 })());

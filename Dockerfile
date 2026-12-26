@@ -11,6 +11,7 @@ RUN npm ci
 RUN node -e "import('@remotion/renderer').then((r) => r.ensureBrowser())"
 COPY . .
 RUN npm run build
-ENV PORT=4300 REQUIRE_PASSWORD=1
+# Sized for 2 GB of memory. Raise them together with the server.
+ENV PORT=4300 REQUIRE_PASSWORD=1 RENDER_CONCURRENCY=1 OCR_WORKERS=1 VIDEO_CACHE_MB=128
 EXPOSE 4300
 CMD ["npm", "start"]

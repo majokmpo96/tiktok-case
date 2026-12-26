@@ -29,8 +29,15 @@ jobs:
       - run: npm ci
       - run: npm run test:qa -- ${{ matrix.cases }}
   server:
-    name: Server image (1 CPU, 2 GB)
+    name: Server image (${{ matrix.size }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { size: "1 CPU, 2 GB", cpus: 1, memory: 2g, tabs: 1 }
+          - { size: "2 CPU, 4 GB", cpus: 2, memory: 4g, tabs: 2 }
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,11 +46,14 @@ jobs:
       - run: docker build -t app .
       - name: Refuses to start without a password
         run: if timeout 30 docker run --rm app; then exit 1; fi
-      # Same limits as the plan in render.yaml. The Claude API is a stand-in, so no key is needed.
+      # The sizes the app can be hosted on. The Claude API is a stand-in, so no key is needed.
       - run: >
-          docker run -d --name app --network host --cpus 1 --memory 2g --memory-swap 2g
+          docker run -d --name app --network host --cpus ${{ matrix.cpus }} --memory ${{ matrix.memory }} --memory-swap ${{ matrix.memory }} -e RENDER_CONCURRENCY=${{ matrix.tabs }}
           -e PORT=10000 -e APP_PASSWORD=smoke -e DATA_DIR=/data -e ANTHROPIC_API_KEY=fake -e ANTHROPIC_BASE_URL=http://127.0.0.1:4999 app
       - run: npm run smoke
         env: { APP_URL: "http://127.0.0.1:10000", APP_PASSWORD: smoke }
       - if: always()
-        run: docker exec app cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.events; docker logs app | tail -40
+        run: |
+          docker inspect -f 'running={{.State.Running}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}}' app
+          docker exec app cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.events || true
+          docker logs app 2>&1 | tail -30
