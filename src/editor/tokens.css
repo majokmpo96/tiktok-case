@@ -1,0 +1,9 @@
+/* TikTok Brand Hub palette (tiktokbrandhub.com, read 2026-12-26). Change the look of the tool here.
+   The logo, the Note and the Spark are deliberately absent: the hub's legal page requires written permission. */
+:root {
+  --blaze: #f1204a; --glint: #2dccd3; --thrive: #033624; --shimmer: #baf6f0;
+  --ember: #4a0505; --dawn: #edbbe8; --glow: #fbeb35; --muse: #edd4b2;
+  --black: #000; --white: #fff; --light: #ededed; --grey: #6b6b6b; --dark: #3b3b3b;
+  --font: "TikTok Sans Variable", Arial, sans-serif;
+  --radius: 8px;
+}

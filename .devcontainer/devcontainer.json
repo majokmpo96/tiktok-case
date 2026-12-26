@@ -1,0 +1,9 @@
+{
+  "name": "Locked UI",
+  "build": { "dockerfile": "../Dockerfile", "context": "..", "target": "base" },
+  "forwardPorts": [4300],
+  "portsAttributes": { "4300": { "label": "Locked UI", "onAutoForward": "openBrowser" } },
+  "secrets": { "ANTHROPIC_API_KEY": { "description": "Turns on the creative agent. Everything else works without it." } },
+  "postCreateCommand": "npm ci && npm run build",
+  "postAttachCommand": "npm start"
+}
