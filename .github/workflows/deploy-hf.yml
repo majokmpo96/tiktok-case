@@ -17,9 +17,11 @@ jobs:
       SPACE_NAME: ${{ vars.HF_SPACE_NAME || 'creative-studio' }}
     steps:
       - if: env.HF_TOKEN == ''
-        run: echo "::notice::Add the HF_TOKEN secret to deploy to Hugging Face." 
+        run: echo "::notice::Add the HF_TOKEN secret to deploy to Hugging Face."
       - if: env.HF_TOKEN != '' && env.APP_PASSWORD == ''
-        run: { echo "::error::Add the APP_PASSWORD secret first: the app never goes online without a password."; exit 1; }
+        run: |
+          echo "::error::Add the APP_PASSWORD secret first: the app never goes online without a password."
+          exit 1
       - if: env.HF_TOKEN != ''
         uses: actions/checkout@v4
       - if: env.HF_TOKEN != ''
