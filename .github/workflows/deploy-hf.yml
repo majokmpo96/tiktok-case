@@ -1,9 +1,8 @@
-# Publishes the app to a Hugging Face Space (free hardware: 2 CPU, 16 GB) on every push to main.
+# Publishes the app to a Hugging Face Space when run by hand. Docker Spaces need a Hugging Face PRO plan.
 # Needs the Actions secrets HF_TOKEN (a Hugging Face token with write access) and APP_PASSWORD.
 # ANTHROPIC_API_KEY and GEMINI_API_KEY are copied to the Space as secrets when they are set here.
 name: Deploy to Hugging Face
 on:
-  push: { branches: [main] }
   workflow_dispatch:
 concurrency: { group: deploy-hf, cancel-in-progress: true }
 jobs:
