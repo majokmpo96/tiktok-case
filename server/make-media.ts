@@ -16,6 +16,15 @@ if (!geminiKey()) { console.error("Set GEMINI_API_KEY."); process.exit(1); }
 const out = path.resolve("demo/media"), force = process.env.FORCE === "1";
 await mkdir(out, { recursive: true });
 const signal = AbortSignal.timeout(15 * 60_000);
+// What this key offers for video, for the log: a name and its methods per line.
+try {
+  const r = await fetch(`${process.env.GEMINI_BASE_URL ?? "https://generativelanguage.googleapis.com"}/v1beta/models?pageSize=1000`, { headers: { "x-goog-api-key": geminiKey() } });
+  const body: any = await r.json();
+  const video = (body.models ?? []).filter((m: any) => /veo|video/i.test(m.name + (m.displayName ?? "")));
+  console.log(`models: ${body.models?.length ?? 0} offered (HTTP ${r.status}); video models:`, video.length ? "" : "none");
+  for (const m of video) console.log(`  ${m.name} — ${(m.supportedGenerationMethods ?? []).join(", ")}`);
+  if (process.env.PHOTO_REJECTS) { await mkdir(process.env.PHOTO_REJECTS, { recursive: true }); await writeFile(`${process.env.PHOTO_REJECTS}/models.txt`, (body.models ?? []).map((m: any) => `${m.name} ${(m.supportedGenerationMethods ?? []).join(",")}`).join("\n")); }
+} catch (e) { console.log("models: couldn't list", (e as Error).message); }
 const NO = "No people, no faces, no text, no logos, no labels, no brand names.";
 
 const stills: [string, string, string, (s: Sharp) => Sharp][] = [
