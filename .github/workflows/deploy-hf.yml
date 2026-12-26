@@ -22,7 +22,7 @@ jobs:
           echo "::error::Add the APP_PASSWORD secret first: the app never goes online without a password."
           exit 1
       - if: env.HF_TOKEN != ''
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - if: env.HF_TOKEN != ''
         run: pip install --quiet "huggingface_hub>=0.30"
       - if: env.HF_TOKEN != ''

@@ -42,7 +42,9 @@ export function prompt(skin: Skin, setting: string, caption: string) {
 async function refusal(r: Response, what: string): Promise<never> {
   const body = await r.text().catch(() => "");
   if (/API key|PERMISSION|UNAUTHENTICATED/i.test(body)) throw new PhotoFailed("The Gemini API key was rejected. Check GEMINI_API_KEY.");
-  if (r.status === 429) throw new PhotoFailed(`The ${what} rate limit or quota was reached.`);
+  // Google's own words (no key in them) say which quota: a "limit: 0" means the key has no free quota for this model.
+  const why = (() => { try { return String(JSON.parse(body).error?.message ?? "").split("\n")[0].slice(0, 300); } catch { return ""; } })();
+  if (r.status === 429) throw new PhotoFailed(/limit: 0|free_tier/i.test(body) ? `${what} has no free quota for this model: turn on billing for the key's Google project in Google AI Studio. (${why})` : `The ${what} rate limit or quota was reached. ${why}`);
   if (/billing|paid|FAILED_PRECONDITION/i.test(body)) throw new PhotoFailed(`${what} needs billing turned on for this Google AI key.`);
   throw new PhotoFailed(`${what} refused the request (${r.status}).`);
 }
@@ -56,6 +58,8 @@ export async function callGemini(text: string, signal: AbortSignal, aspectRatio 
       body: JSON.stringify({ contents: [{ role: "user", parts: [{ text }] }], generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio } } }),
     });
     if (r.status === 404) { last = `Model ${model} isn't available`; continue; }
+    // Quotas are per model: when one is used up, try the next before giving up.
+    if (r.status === 429 && model !== MODELS[MODELS.length - 1]) { last = await refusal(r, "Gemini").catch((e: Error) => e.message); continue; }
     if (!r.ok) await refusal(r, "Gemini");
     const body: any = await r.json();
     const part = body.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data);
