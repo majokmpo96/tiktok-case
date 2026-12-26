@@ -28,3 +28,22 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-liberation
       - run: npm ci
       - run: npm run test:qa -- ${{ matrix.cases }}
+  server:
+    name: Server image (1 CPU, 2 GB)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: docker build -t app .
+      - name: Refuses to start without a password
+        run: if timeout 30 docker run --rm app; then exit 1; fi
+      # Same limits as the plan in render.yaml. The Claude API is a stand-in, so no key is needed.
+      - run: >
+          docker run -d --name app --network host --cpus 1 --memory 2g --memory-swap 2g
+          -e PORT=10000 -e APP_PASSWORD=smoke -e DATA_DIR=/data -e ANTHROPIC_API_KEY=fake -e ANTHROPIC_BASE_URL=http://127.0.0.1:4999 app
+      - run: npm run smoke
+        env: { APP_URL: "http://127.0.0.1:10000", APP_PASSWORD: smoke }
+      - if: always()
+        run: docker exec app cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.events; docker logs app | tail -40

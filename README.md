@@ -15,7 +15,9 @@ Independent interview concept. Not a TikTok product.
 
 Open http://localhost:4300. Without a key everything works except the agent. The first render downloads a headless Chromium.
 
-**On a host:** the `Dockerfile` runs the app. Set `ANTHROPIC_API_KEY` and `APP_PASSWORD` (user name `demo`); without a password, anyone with the link can spend your API credit.
+**On Render (fixed public link):** in the Render dashboard choose New > Blueprint and pick this repository. `render.yaml` sets up the server and a disk, asks for `ANTHROPIC_API_KEY`, and generates `APP_PASSWORD` (find it in the service's Environment tab). Sign in as `demo`. It uses a paid plan, because rendering video needs about 2 GB of memory. New commits don't deploy by themselves: use Manual Deploy.
+
+**On another host:** the `Dockerfile` runs the app and refuses to start without `APP_PASSWORD`. Set `DATA_DIR` to a persistent disk to keep projects between restarts.
 
 **From GitHub Actions:** add `ANTHROPIC_API_KEY` as an Actions secret and run "Make an ad with the live agent". The video and the agent's log are attached to the run.
 

@@ -18,6 +18,8 @@ import { prepare, render, storyboard } from "./render";
 import { SAMPLE_FILES, samplePlan } from "./sample";
 import { DAMAGES, damage, type Damage } from "./simulate";
 
+// Hosted copies set REQUIRE_PASSWORD, so one can never go online open to anyone.
+if (process.env.REQUIRE_PASSWORD && !process.env.APP_PASSWORD) { console.error("Set APP_PASSWORD before putting this app online."); process.exit(1); }
 const PORT = Number(process.env.PORT ?? 4300);
 await mkdir(DATA, { recursive: true });
 let state: State = { assets: {}, plan: null, versions: [] };
@@ -37,6 +39,10 @@ const internal = `http://127.0.0.1:${(loopback.address() as { port: number }).po
 
 const app = express();
 app.use(express.json({ limit: "1mb" }));
+// For the host's health check. It says nothing about the project.
+app.get("/healthz", (_q, r) => { r.send("ok"); });
+// Browsers resend a saved password with requests that other sites trigger, so those are refused.
+app.use((q, r, next) => (q.method !== "GET" && q.headers["sec-fetch-site"] === "cross-site" ? void r.sendStatus(403) : next()));
 // Set APP_PASSWORD when the app is reachable from the internet: every agent run spends the owner's API credit.
 if (process.env.APP_PASSWORD) {
   const want = Buffer.from("Basic " + Buffer.from(`demo:${process.env.APP_PASSWORD}`).toString("base64"));

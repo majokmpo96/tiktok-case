@@ -9,7 +9,8 @@
     "test:qa": "tsx server/qa.eval.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test server/lock.test.ts",
-    "make-ad": "tsx server/make-ad.ts"
+    "make-ad": "tsx server/make-ad.ts",
+    "smoke": "tsx server/smoke.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import { bundle } from "@remotion/bundler";
-import { renderMedia, renderStill, selectComposition } from "@remotion/renderer";
+import { openBrowser, renderMedia, renderStill, selectComposition } from "@remotion/renderer";
 import { scenes, stepBeats } from "../src/timeline";
 import type { AdProps } from "../src/video/Ad";
 import { abs } from "./media";
@@ -26,10 +26,15 @@ export async function storyboard(props: AdProps): Promise<string> {
   const serveUrl = await prepare();
   const composition = await selectComposition({ serveUrl, id: "ad", inputProps: props, browserExecutable });
   const frames = scenes(props.plan).map((s) => s.from + (s.type === "step" ? stepBeats(s.step).tap - 1 : Math.min(s.frames - 1, 45)));
-  const stills = await Promise.all(frames.map(async (frame) => {
-    const { buffer } = await renderStill({ serveUrl, composition, inputProps: props, browserExecutable, frame, output: null, imageFormat: "jpeg", jpegQuality: 90, scale: 1 / 3 });
-    return buffer!;
-  }));
+  // One browser and one still at a time, to fit small servers.
+  const browser = await openBrowser("chrome", { browserExecutable });
+  const stills: Buffer[] = [];
+  try {
+    for (const frame of frames) {
+      const { buffer } = await renderStill({ serveUrl, composition, inputProps: props, puppeteerInstance: browser, frame, output: null, imageFormat: "jpeg", jpegQuality: 90, scale: 1 / 3 });
+      stills.push(buffer!);
+    }
+  } finally { await browser.close({ silent: true }); }
   const sheet = sharp({ create: { width: 360 * stills.length, height: 640, channels: 3, background: "#000" } });
   return (await sheet.composite(stills.map((input, i) => ({ input, left: 360 * i, top: 0 }))).jpeg({ quality: 85 }).toBuffer()).toString("base64");
 }

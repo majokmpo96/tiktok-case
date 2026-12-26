@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: locked-ui
+    runtime: docker
+    # 1 CPU and 2 GB. Rendering video doesn't fit in the smaller plans.
+    plan: standard
+    healthCheckPath: /healthz
+    # Deploys only when asked, so a commit can't restart the app in the middle of a demo.
+    autoDeploy: false
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: DATA_DIR
+        value: /data
+      # Render asks for this when the Blueprint is created. Never write it here.
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: APP_PASSWORD
+        generateValue: true
