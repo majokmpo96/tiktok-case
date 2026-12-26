@@ -5,6 +5,8 @@ on:
   workflow_dispatch:
     inputs:
       force: { description: "Make every file again (costs Gemini and Veo credits)", type: boolean, default: false }
+      story: { description: "Make only the story format's scenes again (for example once your key has Veo)", type: boolean, default: false }
+      veo_model: { description: "Optional: a Veo model name from AI Studio, such as veo-3.1-fast-generate-preview", type: string, default: "" }
 permissions: { contents: write }
 concurrency: { group: media, cancel-in-progress: false }
 jobs:
@@ -22,7 +24,7 @@ jobs:
         run: |
           if [ -z "$GEMINI_API_KEY" ]; then echo "::error::Add GEMINI_API_KEY under Settings > Secrets and variables > Actions."; exit 1; fi
           npx tsx server/make-media.ts
-        env: { GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }}", FORCE: "${{ inputs.force && '1' || '0' }}", DATA_DIR: "${{ runner.temp }}/data", PHOTO_REJECTS: "${{ runner.temp }}/rejects" }
+        env: { GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }}", FORCE: "${{ inputs.force && '1' || '0' }}", STORY: "${{ inputs.story && '1' || '0' }}", VEO_MODEL: "${{ inputs.veo_model }}", DATA_DIR: "${{ runner.temp }}/data", PHOTO_REJECTS: "${{ runner.temp }}/rejects" }
       - name: Keep the photos that were thrown away, and the model list, on the media-debug branch
         if: always()
         run: |

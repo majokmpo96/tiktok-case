@@ -98,7 +98,7 @@ function despill(px: Buffer, w: number, h: number, box: { x: number; y: number; 
 
 /* ---------- Veo: short video clips for the story's opening. Never of the app, never with faces. ---------- */
 
-const VEO = process.env.VEO_MODEL ? [process.env.VEO_MODEL] : ["veo-3.1-fast-generate-preview", "veo-3.1-generate-preview", "veo-3.0-fast-generate-001", "veo-3.0-generate-001"];
+const VEO = process.env.VEO_MODEL?.trim() ? [process.env.VEO_MODEL.trim()] : ["veo-3.1-fast-generate-preview", "veo-3.1-generate-preview", "veo-3.0-fast-generate-001", "veo-3.0-generate-001"];
 /** STORY_VIDEO=0 turns the clips off; the story then uses still photos. */
 export const veoOn = () => process.env.STORY_VIDEO !== "0";
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((ok, no) => {
