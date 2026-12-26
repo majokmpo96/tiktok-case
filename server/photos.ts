@@ -34,7 +34,7 @@ export function prompt(skin: Skin, setting: string, caption: string) {
     "The phone faces the camera straight on, not tilted, filling about half the height of the frame, centred.",
     "The phone's screen is completely blank, solid pure chroma-key green #00FF00, evenly lit, no reflections, no glare, no icons, no text, no notch content.",
     "Fingers wrap around the sides and back of the phone only; no finger or thumb covers any part of the green screen.",
-    "No faces, no logos, no text anywhere in the image. Natural skin texture, realistic lighting, 9:16.",
+    "No faces and no other people anywhere, not even in the background. No logos, no text anywhere in the image. Natural skin texture, realistic lighting, 9:16.",
   ].filter(Boolean).join(" ");
 }
 
@@ -70,7 +70,7 @@ export async function callGemini(text: string, signal: AbortSignal, aspectRatio 
 }
 
 /** Finds the green screen. Returns null unless it is one clean, upright, phone-shaped rectangle. */
-export function findScreen(px: Buffer, w: number, h: number) {
+export function findScreen(px: Buffer, w: number, h: number, min = { w: 360, h: 640 }) {
   const green = (i: number) => { const r = px[i], g = px[i + 1], b = px[i + 2]; return g > 120 && g > r * 1.5 && g > b * 1.5; };
   const rows = new Array(h).fill(0), cols = new Array(w).fill(0);
   let total = 0;
@@ -82,7 +82,7 @@ export function findScreen(px: Buffer, w: number, h: number) {
   let inside = 0;
   for (let y = box.y; y < box.y + box.h; y++) for (let x = box.x; x < box.x + box.w; x++) if (green((y * w + x) * 3)) inside++;
   const fill = inside / (box.w * box.h), ratio = box.h / box.w;
-  const ok = fill > 0.86 && inside / total > 0.9 && box.w >= 360 && box.h >= 640 && ratio > 1.5 && ratio < 2.4 && box.x > 8 && box.y > 8 && box.x + box.w < w - 8 && box.y + box.h < h - 8;
+  const ok = fill > 0.86 && inside / total > 0.9 && box.w >= min.w && box.h >= min.h && ratio > 1.5 && ratio < 2.4 && box.x > 8 && box.y > 8 && box.x + box.w < w - 8 && box.y + box.h < h - 8;
   return ok ? { ...box, fill } : null;
 }
 
@@ -225,8 +225,16 @@ export async function makePhoto(skin: Skin, setting: string, caption: string, si
   for (let attempt = 0; attempt < 4; attempt++) {
     const raw = await callGemini(text + (attempt ? " The phone must be perfectly upright, facing the camera straight on, with the whole green screen visible and no finger on it." : ""), signal);
     // Whatever size comes back, it is cropped to fill 1080 × 1920.
-    const { data } = await sharp(raw).rotate().resize(W, H, { fit: "cover" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-    const box = findScreen(data, W, H);
+    let { data } = await sharp(raw).rotate().resize(W, H, { fit: "cover" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    let box = findScreen(data, W, H, { w: 220, h: 440 });
+    // A phone held further away is fine: zoom the photo in on it, then check the screen again at full size.
+    if (box && box.w < 440) {
+      const k = Math.min(1.8, 460 / box.w), BW = Math.round(W * k), BH = Math.round(H * k);
+      const left = Math.max(0, Math.min(BW - W, Math.round((box.x + box.w / 2) * k - W / 2)));
+      const top = Math.max(0, Math.min(BH - H, Math.round((box.y + box.h / 2) * k - H * 0.54)));
+      data = await sharp(raw).rotate().resize(BW, BH, { fit: "cover" }).extract({ left, top, width: W, height: H }).removeAlpha().raw().toBuffer();
+      box = findScreen(data, W, H);
+    } else if (box) box = findScreen(data, W, H);
     // PHOTO_REJECTS=<folder> keeps each photo that was thrown away, to see why.
     if (!box) { if (process.env.PHOTO_REJECTS) await sharp(raw).jpeg({ quality: 70 }).toFile(`${process.env.PHOTO_REJECTS}/${id}-${attempt}.jpg`).catch(() => {}); continue; }
     despill(data, W, H, box);
