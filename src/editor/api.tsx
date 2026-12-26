@@ -3,7 +3,7 @@ import React, { useEffect, useState } from "react";
 export const api = async <T = any,>(url: string, init?: RequestInit): Promise<T> => {
   const r = await fetch(url, init);
   const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(body.error ?? "The server didn't respond.");
+  if (!r.ok) throw Object.assign(new Error(body.error ?? "The server didn't respond."), { gone: !!body.gone });
   return body;
 };
 export const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

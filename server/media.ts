@@ -98,6 +98,8 @@ export async function verifyAssets(list: Asset[]) {
 }
 
 export class BadInput extends Error {}
+/** A video that isn't on this server (any more). */
+export class Gone extends BadInput {}
 
 export async function ingest(tmp: string, name: string, mime: string): Promise<Asset> {
   const buf = await readFile(tmp);

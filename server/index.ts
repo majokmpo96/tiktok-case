@@ -14,7 +14,7 @@ import { template as templateInfo } from "../src/templates";
 import { AgentFailed, liveClient, runAgent } from "./agent";
 import { GUIDE_LIMIT_MB, fromFile, fromLink } from "./guidelines";
 import { catalogOf, compile } from "./lock";
-import { BadInput, DATA, Tampered, abs, frameAt, hashFile, ingest, verifyAssets } from "./media";
+import { BadInput, DATA, Gone, Tampered, abs, frameAt, hashFile, ingest, verifyAssets } from "./media";
 import { demoMetrics } from "./metrics";
 import { PhotoFailed, geminiKey, photosFor } from "./photos";
 import { runQa } from "./qa";
@@ -101,7 +101,7 @@ const withUrl = (a: Asset) => ({ ...a, url: `/files/${a.master}` });
 
 /* ---------- Helpers ---------- */
 const now = () => new Date().toISOString();
-const find = (raw: unknown) => { const id = String(raw); const p = db.projects.find((x) => x.id === id); if (!p) throw new BadInput("That video doesn't exist."); return p; };
+const find = (raw: unknown) => { const id = String(raw); const p = db.projects.find((x) => x.id === id); if (!p) throw new Gone("This video is no longer on the server."); return p; };
 const busy = (p: Project) => (p.job && !p.job.finishedAt) || p.versions.some((v) => v.stage !== "done" && v.stage !== "error");
 const same = (a: Plan | null, b: Plan | null) => JSON.stringify(a) === JSON.stringify(b);
 const screens = (p: Project) => Object.values(p.assets);
@@ -407,6 +407,7 @@ app.post("/api/integrations/tiktok/import", async (_q, r) => {
 app.use(express.static("dist"));
 app.use((e: any, _q: Request, r: Response, _n: NextFunction) => {
   if (e instanceof z.ZodError) { const i = e.issues[0]; r.status(400).json({ error: `${i.path.join(" › ") || "Request"}: ${i.message}` }); return; }
+  if (e instanceof Gone) { r.status(404).json({ error: e.message, gone: true }); return; }
   if (e instanceof BadInput || e instanceof multer.MulterError) { r.status(400).json({ error: e instanceof multer.MulterError && e.code === "LIMIT_FILE_SIZE" ? "A file is over the size limit." : e.message }); return; }
   console.error(e);
   r.status(500).json({ error: "Something went wrong on the server." });

@@ -49,7 +49,14 @@ function App() {
   const route = useRoute();
   const [home, setHome] = useState<Home | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), []);
+  const fail = useCallback((e: unknown) => {
+    // The server restarted without saved storage, so the video is gone: start over instead of failing on every click.
+    if (e instanceof Error && (e as Error & { gone?: boolean }).gone) {
+      setError("This video is no longer on the server: it restarted and cleared its videos. Pick a template to start again.");
+      go("/new"); return;
+    }
+    setError(e instanceof Error ? e.message : String(e));
+  }, []);
   const loadHome = useCallback(() => api<Home>("/api/home").then(setHome).catch(fail), [fail]);
   useEffect(() => { loadHome(); }, [route[0], route[1], route[2], loadHome]);
   const [section, id, sub] = route;
