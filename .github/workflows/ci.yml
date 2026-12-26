@@ -19,6 +19,7 @@ jobs:
     name: QA (${{ matrix.cases }})
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix: { cases: ["clean price", "button", "colour text"] }
     steps:
       - uses: actions/checkout@v4

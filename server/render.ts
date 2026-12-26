@@ -17,7 +17,7 @@ export async function render(props: AdProps, out: string, onProgress: (p: number
   const composition = await selectComposition({ serveUrl, id: "ad", inputProps: props, browserExecutable });
   await renderMedia({
     serveUrl, composition, inputProps: props, browserExecutable, codec: "h264", crf: 16, colorSpace: "bt709", imageFormat: "jpeg", jpegQuality: 100, x264Preset: "veryfast",
-    muted: true, concurrency: Number(process.env.RENDER_CONCURRENCY ?? 4), outputLocation: abs(out), onProgress: ({ progress }) => onProgress(progress),
+    muted: true, concurrency: process.env.RENDER_CONCURRENCY ? Number(process.env.RENDER_CONCURRENCY) : "100%", outputLocation: abs(out), onProgress: ({ progress }) => onProgress(progress),
   });
 }
 
