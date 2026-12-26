@@ -1,7 +1,9 @@
-/** Uses a running server the way a person would: agent, render, QA, download. APP_URL and APP_PASSWORD say which one.
- *  Stands in for the Claude API on port 4999: first a draft with an invented price, then a valid one. */
+/** Uses a running server the way a person would: template, generate, design audit, export, publish, history.
+ *  APP_URL and APP_PASSWORD say which server. Stands in for the Claude API on port 4999 (first a draft with an
+ *  invented price, then a valid one) and for Gemini on port 4998 (a photo with a green phone screen). */
 import assert from "node:assert/strict";
 import http from "node:http";
+import sharp from "sharp";
 
 const url = process.env.APP_URL ?? "http://127.0.0.1:4300", t0 = Date.now();
 const headers = { "content-type": "application/json", authorization: "Basic " + Buffer.from(`demo:${process.env.APP_PASSWORD ?? ""}`).toString("base64") };
@@ -21,20 +23,47 @@ const api = http.createServer((q, r) => { q.resume().on("end", () => {
   r.end(JSON.stringify({ id: `m${calls}`, type: "message", role: "assistant", model: "stand-in", content, stop_reason: calls < 3 ? "tool_use" : "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }));
 }); }).listen(4999, "127.0.0.1");
 
+const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920"><rect width="1080" height="1920" fill="#7a6a5a"/><rect x="230" y="560" width="620" height="1100" rx="60" fill="#c58f6c"/><rect x="270" y="420" width="540" height="1180" rx="56" fill="#111"/><rect x="300" y="450" width="480" height="1120" rx="40" fill="#00ff00"/></svg>`;
+const photo = (await sharp(Buffer.from(svg)).png().toBuffer()).toString("base64");
+let photos = 0;
+const gemini = http.createServer((q, r) => { q.resume().on("end", () => {
+  photos++;
+  r.setHeader("content-type", "application/json");
+  r.end(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: photo } }] } }] }));
+}); }).listen(4998, "127.0.0.1");
+
 const get = async (p: string): Promise<any> => (await fetch(url + p, { headers })).json();
 const post = async (p: string): Promise<any> => { const r = await fetch(url + p, { method: "POST", headers, body: "{}" }); const j = await r.json(); assert.ok(r.ok, JSON.stringify(j)); return j; };
 
+const send = async (method: string, p: string, body: unknown = {}): Promise<any> => { const r = await fetch(url + p, { method, headers, body: JSON.stringify(body) }); const j = await r.json(); assert.ok(r.ok, JSON.stringify(j)); return j; };
+
 await wait("the server", 60, async () => (await fetch(url + "/healthz")).ok, true);
-if (process.env.APP_PASSWORD) for (const p of ["/", "/api/state", "/files/state.json"]) assert.equal((await fetch(url + p)).status, 401, `${p} without a password`);
-assert.equal((await fetch(url + "/api/agent", { method: "POST", headers: { ...headers, "sec-fetch-site": "cross-site" }, body: "{}" })).status, 403);
+if (process.env.APP_PASSWORD) for (const p of ["/", "/api/home", "/files/state.json"]) assert.equal((await fetch(url + p)).status, 401, `${p} without a password`);
+assert.equal((await fetch(url + "/api/projects", { method: "POST", headers: { ...headers, "sec-fetch-site": "cross-site" }, body: "{}" })).status, 403);
 console.log("up and locked", secs());
-await post("/api/sample"); console.log("sample loaded", secs());
-await post("/api/agent");
-const log = await wait("the agent", 180, async () => { const s = await get("/api/state"); return !s.agent.running && s.agent.log; });
-assert.deepEqual(log.map((e: any) => e.kind), ["blocked", "accepted", "done"], JSON.stringify(log)); console.log("agent done", secs());
-const { id } = await post("/api/render");
-const v = await wait("the render", 420, async () => { const x = (await get("/api/state")).versions.find((y: any) => y.id === id); return (x.stage === "done" || x.stage === "error") && x; });
-assert.equal(v.stage, "done", v.error); assert.equal(v.report.status, "pass", JSON.stringify(v.report.findings)); console.log("rendered and checked", secs());
-const video = await fetch(`${url}/api/versions/${id}/download`, { headers });
-assert.equal(video.status, 200); assert.ok((await video.arrayBuffer()).byteLength > 200_000);
-console.log("downloaded", secs()); api.close(); process.exit(0);
+const home = await wait("template previews", 120, async () => { const h = await get("/api/home"); return h.sample && h; });
+assert.deepEqual(Object.keys(home.sample.plans).sort(), ["everyday", "in-use", "steps"]);
+const { id: pid } = await send("POST", "/api/projects", { template: "everyday", sample: true });
+const P = `/api/projects/${pid}`;
+const fresh = await get(P);
+assert.equal(fresh.plan.hands, process.env.EXPECT_PHOTOS === "0" ? "illustrated" : "photo"); console.log("project created", secs());
+await send("POST", `${P}/generate`, {});
+const job = await wait("generation", 240, async () => { const x = await get(P); return x.job?.finishedAt && x; });
+assert.equal(job.job.error, undefined, job.job.error);
+const kinds = job.job.log.map((e: any) => e.kind);
+assert.deepEqual(kinds.slice(0, 3), ["blocked", "accepted", "done"], JSON.stringify(job.job.log));
+if (fresh.plan.hands === "photo") { assert.equal(job.plan.photos.length, job.plan.steps.length + 1, JSON.stringify(job.job.log)); assert.ok(photos >= job.plan.photos.length); }
+assert.equal(job.iterations.length, 1); assert.ok(job.iterations[0].seconds > 0); console.log("generated", job.plan.photos.length, "photos", secs());
+const { id } = await send("POST", `${P}/render`, { purpose: "audit" });
+const v = await wait("the design audit", 420, async () => { const x = (await get(P)).versions.find((y: any) => y.id === id); return (x.stage === "done" || x.stage === "error") && x; });
+assert.equal(v.stage, "done", v.error); assert.equal(v.report.status, "pass", JSON.stringify(v.report.findings)); console.log("rendered and audited", secs());
+const again = await send("POST", `${P}/render`, { purpose: "export" });
+assert.deepEqual(again, { id, reused: true });
+const video = await fetch(`${url}${P}/versions/${id}/download`, { headers });
+assert.equal(video.status, 200); assert.ok((await video.arrayBuffer()).byteLength > 200_000); console.log("exported", secs());
+await send("POST", "/api/integrations/tiktok", { connect: true });
+const pub = await send("POST", `${P}/publish`, { versionId: id, via: "tiktok-business" });
+assert.equal(pub.publication.platform, "TikTok"); assert.equal(pub.metrics.demo, true);
+const row = (await get("/api/home")).projects.find((x: any) => x.id === pid);
+assert.equal(row.status, "published"); assert.ok(row.videoSeconds >= 15 && row.renders === 1 && row.iterations >= 1);
+console.log("published and listed", secs()); api.close(); gemini.close(); process.exit(0);

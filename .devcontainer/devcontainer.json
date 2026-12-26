@@ -1,9 +1,12 @@
 {
-  "name": "Locked UI",
+  "name": "Creative Studio for Apps",
   "build": { "dockerfile": "../Dockerfile", "context": "..", "target": "base" },
   "forwardPorts": [4300],
-  "portsAttributes": { "4300": { "label": "Locked UI", "onAutoForward": "openBrowser" } },
-  "secrets": { "ANTHROPIC_API_KEY": { "description": "Turns on the creative agent. Everything else works without it." } },
+  "portsAttributes": { "4300": { "label": "Creative Studio", "onAutoForward": "openBrowser" } },
+  "secrets": {
+    "ANTHROPIC_API_KEY": { "description": "Turns on the creative agent. Everything else works without it." },
+    "GEMINI_API_KEY": { "description": "Realistic hands in the everyday template. Without it the hands are illustrated." }
+  },
   "postCreateCommand": "npm ci && npm run build",
   "postAttachCommand": "npm start"
 }

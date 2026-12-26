@@ -3,7 +3,7 @@
  *
  * The model can only hand over a Draft. A Draft has no field for UI pixels, colours, prices, files, coordinates or
  * timing, so those requests can't be expressed. What it can express is checked here, and this module alone turns it
- * into a Plan, copying every protected value from the person's project. Nothing here reads the prompt.
+ * into a Plan, copying every protected value (template, brand, brief, colours) from the person's project. Nothing here reads the prompt.
  */
 import { z } from "zod";
 import { planSchema, totalSeconds, type Asset, type Plan, type Word } from "../src/plan";
@@ -132,7 +132,7 @@ export function compile(input: unknown, base: Plan, c: Catalog): Plan {
   ]);
   const n = d.steps.length;
   const plan = planSchema.parse({
-    brand: { ...base.brand }, brief: base.brief,
+    template: base.template, skin: base.skin, hands: base.hands, photos: base.photos, brand: { ...base.brand }, brief: base.brief,
     hook: { text: d.hook, duration: time[0] },
     steps: d.steps.map((s, i) => {
       const from = screen(s.screen), e = from.elements.find((x) => x.id === s.tap);

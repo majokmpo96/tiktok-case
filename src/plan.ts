@@ -7,7 +7,26 @@ export const H = 1920;
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use a #RRGGBB colour");
 const unit = z.number().min(0).max(1);
 
+export const TEMPLATE_IDS = ["steps", "in-use", "everyday"] as const;
+export type TemplateId = (typeof TEMPLATE_IDS)[number];
+export const SKINS = { light: ["#F6D3BC", "#E2B193"], medium: ["#D9A47E", "#BE8862"], tan: ["#B07A52", "#93613D"], deep: ["#6E4530", "#553322"] } as const;
+export type Skin = keyof typeof SKINS;
+
 export const planSchema = z.strictObject({
+  /** Chosen by the person. The model can't change it. */
+  template: z.enum(TEMPLATE_IDS).default("steps"),
+  /** Skin tone of the illustrated hands in the everyday template. */
+  skin: z.enum(["light", "medium", "tan", "deep"]).default("medium"),
+  /** Everyday template: illustrated hands, or photos of real-looking hands made by an image model. */
+  hands: z.enum(["illustrated", "photo"]).default("illustrated"),
+  /**
+   * Photos of hands holding a phone with a blank green screen, made on the server. `screen` is where that green
+   * screen sits in the 1080 × 1920 frame, found by code. The app UI is placed there by the locked layer.
+   */
+  photos: z.array(z.strictObject({
+    file: z.string().regex(/^photos\/[\w-]+\.jpg$/),
+    screen: z.strictObject({ x: z.number().int().min(0).max(W), y: z.number().int().min(0).max(H), w: z.number().int().min(200).max(W), h: z.number().int().min(300).max(H) }),
+  })).max(6).default([]),
   brand: z.strictObject({ name: z.string().max(30), primary: hex, ink: hex, stage: hex }),
   hook: z.strictObject({ text: z.string().max(80), duration: z.number().min(2).max(5) }),
   steps: z
@@ -60,6 +79,8 @@ export type Asset = {
   height: number;
   /** Seconds; recordings only. */
   duration: number | null;
+  /** Size of the upload, in bytes. */
+  bytes?: number;
   words: Word[];
   suggestedTap: { x: number; y: number } | null;
   /** Colour of the detected primary button. */

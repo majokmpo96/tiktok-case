@@ -8,11 +8,15 @@ import multer from "multer";
 import sharp from "sharp";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import { planSchema, type Asset, type Plan } from "../src/plan";
-import type { State, Version } from "../src/state";
-import { AgentFailed, liveClient, runAgent, type LogEntry } from "./agent";
+import { TEMPLATE_IDS, planSchema, totalSeconds, type Asset, type Plan, type TemplateId } from "../src/plan";
+import type { Home, Integration, Iteration, Job, Project, ProjectView, Status, Summary, Version } from "../src/state";
+import { template as templateInfo } from "../src/templates";
+import { AgentFailed, liveClient, runAgent } from "./agent";
+import { GUIDE_LIMIT_MB, fromFile, fromLink } from "./guidelines";
 import { catalogOf, compile } from "./lock";
 import { BadInput, DATA, Tampered, abs, frameAt, hashFile, ingest, verifyAssets } from "./media";
+import { demoMetrics } from "./metrics";
+import { PhotoFailed, geminiKey, photosFor } from "./photos";
 import { runQa } from "./qa";
 import { prepare, render, storyboard } from "./render";
 import { SAMPLE_FILES, samplePlan } from "./sample";
@@ -22,13 +26,27 @@ import { DAMAGES, damage, type Damage } from "./simulate";
 if (process.env.REQUIRE_PASSWORD && !process.env.APP_PASSWORD) { console.error("Set APP_PASSWORD before putting this app online."); process.exit(1); }
 const PORT = Number(process.env.PORT ?? 4300);
 await mkdir(DATA, { recursive: true });
-let state: State = { assets: {}, plan: null, versions: [] };
-try { state = JSON.parse(await readFile(abs("state.json"), "utf8")); } catch { /* first run */ }
-for (const v of state.versions) if (v.stage !== "done" && v.stage !== "error") { v.stage = "error"; v.error = "The server restarted during this render. Run it again."; }
+
+type Saved = { projects: Project[]; integration: Integration };
+let db: Saved = { projects: [], integration: { connected: false, account: null, connectedAt: null, lastImport: null } };
+try {
+  const raw = JSON.parse(await readFile(abs("state.json"), "utf8"));
+  if (raw.projects) db = { ...db, ...raw };
+  else if (raw.assets) {
+    // A project from before history existed becomes the first entry.
+    const now = new Date().toISOString();
+    db.projects.push({ id: "p-first", name: raw.plan?.brand?.name ?? "First video", template: "steps", createdAt: now, updatedAt: now, assets: raw.assets, guidelines: null,
+      plan: raw.plan && planSchema.parse(raw.plan), iterations: [], versions: [], job: null, publication: null });
+  }
+} catch { /* first run */ }
+for (const p of db.projects) {
+  for (const v of p.versions) if (v.stage !== "done" && v.stage !== "error") { v.stage = "error"; v.error = "The server restarted during this render. Run it again."; }
+  if (p.job && !p.job.finishedAt) { p.job.finishedAt = new Date().toISOString(); p.job.error = "The server restarted while the agent was writing. Generate again."; }
+}
 
 let writing: Promise<unknown> = Promise.resolve();
 const save = () => (writing = writing.catch(() => {}).then(async () => {
-  await writeFile(abs("state.tmp"), JSON.stringify(state));
+  await writeFile(abs("state.tmp"), JSON.stringify(db));
   await rename(abs("state.tmp"), abs("state.json"));
 }));
 
@@ -39,7 +57,7 @@ const internal = `http://127.0.0.1:${(loopback.address() as { port: number }).po
 
 const app = express();
 app.use(express.json({ limit: "1mb" }));
-// For the host's health check. It says nothing about the project.
+// For a host's health check. It says nothing about the projects.
 app.get("/healthz", (_q, r) => { r.send("ok"); });
 // Browsers resend a saved password with requests that other sites trigger, so those are refused.
 app.use((q, r, next) => (q.method !== "GET" && q.headers["sec-fetch-site"] === "cross-site" ? void r.sendStatus(403) : next()));
@@ -49,109 +67,251 @@ if (process.env.APP_PASSWORD) {
   app.use((q, r, next) => {
     const got = Buffer.from(q.headers.authorization ?? "");
     if (got.length === want.length && timingSafeEqual(got, want)) return next();
-    r.set("WWW-Authenticate", 'Basic realm="Locked UI"').status(401).send("Sign in with the user name demo.");
+    r.set("WWW-Authenticate", 'Basic realm="Creative Studio"').status(401).send("Sign in with the user name demo.");
   });
 }
-// Only screens and QA evidence are public. Finished videos leave through the gated download route alone.
-app.use("/files", (q, r, next) => (/^\/assets\/[\w.-]+$|^\/versions\/[\w-]+\/\d+-\d+-(expected|actual)\.png$/.test(q.path) ? next() : void r.sendStatus(404)));
+// Only screens and audit evidence are public. Finished videos leave through the gated download route alone.
+app.use("/files", (q, r, next) => (/^\/assets\/[\w.-]+$|^\/photos\/[\w-]+\.jpg$|^\/versions\/[\w-]+\/\d+-\d+-(expected|actual)\.png$/.test(q.path) ? next() : void r.sendStatus(404)));
 app.use("/files", express.static(DATA, { index: false, dotfiles: "deny", maxAge: "1h" }));
-const upload = multer({ dest: path.join(tmpdir(), "ui-uploads"), limits: { fileSize: 200e6, files: 10 } });
 
-const checkPlan = (body: unknown): Plan => {
+export const LIMITS = { fileMB: 200, files: 10, minRecording: 2.4, maxRecording: 60 };
+const upload = multer({ dest: path.join(tmpdir(), "ui-uploads"), limits: { fileSize: LIMITS.fileMB * 1e6, files: LIMITS.files } });
+const guideUpload = multer({ dest: path.join(tmpdir(), "ui-uploads"), limits: { fileSize: GUIDE_LIMIT_MB * 1e6, files: 1 } });
+
+/* ---------- Sample app, used for template previews and the "try with the sample app" start. ---------- */
+let sample: Asset[] | null = null;
+const loadSample = async () => (sample ??= await Promise.all(SAMPLE_FILES.map(([f, m]) => ingest(path.resolve("demo/screens", f), f, m))));
+const withUrl = (a: Asset) => ({ ...a, url: `/files/${a.master}` });
+
+/* ---------- Helpers ---------- */
+const now = () => new Date().toISOString();
+const find = (raw: unknown) => { const id = String(raw); const p = db.projects.find((x) => x.id === id); if (!p) throw new BadInput("That video doesn't exist."); return p; };
+const busy = (p: Project) => (p.job && !p.job.finishedAt) || p.versions.some((v) => v.stage !== "done" && v.stage !== "error");
+const same = (a: Plan | null, b: Plan | null) => JSON.stringify(a) === JSON.stringify(b);
+const screens = (p: Project) => Object.values(p.assets);
+const blank = (name: string, template: TemplateId, accent?: string | null): Plan => ({
+  template, skin: "medium", hands: geminiKey() ? "photo" : "illustrated", photos: [],
+  brand: { name: name.slice(0, 30), primary: accent ?? "#E8472B", ink: "#161616", stage: "#EDEDED" },
+  hook: { text: "Your hook goes here", duration: 3 },
+  steps: [], reward: { text: "Done!", subtext: "", effect: "confetti", assetId: null, duration: 3 },
+  cta: { text: "Try it today", button: "Download", color: accent ?? "#E8472B", duration: 3 }, brief: "",
+});
+const newStep = (a: Asset, n: number) => ({ id: `s${Date.now()}${n}`, assetId: a.id, caption: "Describe this step", duration: Math.max(2.4, Math.min(3.2, a.duration ?? 3.2)), tap: a.suggestedTap, motion: "zoom" as const, trimStart: 0 });
+
+const checkPlan = (p: Project, body: unknown): Plan => {
   const plan = planSchema.parse(body);
-  for (const id of [...plan.steps.map((s) => s.assetId), plan.reward.assetId]) if (id && !state.assets[id]) throw new BadInput("A step uses a screen that no longer exists.");
+  if (plan.template !== p.template) throw new BadInput("Change the template from the template picker.");
+  for (const id of [...plan.steps.map((s) => s.assetId), plan.reward.assetId]) if (id && !p.assets[id]) throw new BadInput("A step uses a screen that no longer exists.");
   for (const [i, s] of plan.steps.entries()) {
-    const d = state.assets[s.assetId].duration;
+    const d = p.assets[s.assetId].duration;
     if (d !== null && s.trimStart + s.duration > d + 0.05) throw new BadInput(`Step ${i + 1} runs past the end of its ${d.toFixed(1)}s recording. Shorten it or start earlier.`);
   }
   return plan;
 };
-const blank = (accent = "#E8472B"): Plan => ({
-  brand: { name: "Your app", primary: accent, ink: "#161616", stage: "#EDEDED" },
-  hook: { text: "Your hook goes here", duration: 3 },
-  steps: [], reward: { text: "Done!", subtext: "", effect: "confetti", assetId: null, duration: 3 },
-  cta: { text: "Try it today", button: "Download", color: accent, duration: 3 }, brief: "",
+
+const status = (p: Project): Status => {
+  const ok = (v: Version) => v.stage === "done" && !v.simulate && (v.report?.status === "pass" || (v.report?.status === "review" && v.approved));
+  if (p.publication) return "published";
+  if (p.versions.some((v) => v.exportedAt)) return "exported";
+  if (p.versions.some(ok)) return "audited";
+  return p.iterations.length ? "generated" : "draft";
+};
+const metricsOf = (p: Project) => (p.publication ? demoMetrics(p.id, p.publication.publishedAt) : null);
+const summary = (p: Project): Summary => {
+  const finalV = p.publication && p.versions.find((v) => v.id === p.publication!.versionId);
+  const plan = finalV?.plan ?? p.plan;
+  const first = plan?.steps[0] && p.assets[plan.steps[0].assetId];
+  return {
+    id: p.id, name: p.name, template: p.template, createdAt: p.createdAt, updatedAt: p.updatedAt, thumb: first ? `/files/${first.thumb}` : null, status: status(p),
+    videoSeconds: plan && plan.steps.length ? totalSeconds(plan) : null,
+    generateSeconds: p.iterations.reduce((n, i) => n + i.seconds, 0), renderSeconds: p.versions.reduce((n, v) => n + (v.seconds ?? 0), 0),
+    iterations: p.iterations.length, renders: p.versions.filter((v) => !v.simulate).length, publication: p.publication, metrics: metricsOf(p),
+  };
+};
+const view = (p: Project): ProjectView => ({ ...p, metrics: metricsOf(p), agentReady: !!process.env.ANTHROPIC_API_KEY, photosReady: !!geminiKey(), integration: db.integration });
+const touch = async (p: Project) => { p.updatedAt = now(); await save(); };
+
+/* ---------- Home and projects ---------- */
+app.get("/api/home", async (_q, r) => {
+  const list = await loadSample().catch(() => null);
+  const home: Home = {
+    projects: [...db.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(summary), integration: db.integration, agentReady: !!process.env.ANTHROPIC_API_KEY, photosReady: !!geminiKey(),
+    sample: list && { assets: Object.fromEntries(list.map((a) => [a.id, withUrl(a)])), plans: Object.fromEntries(TEMPLATE_IDS.map((t) => [t, samplePlan(list, t)])) as Record<TemplateId, Plan> },
+  };
+  r.json(home);
 });
-const newStep = (a: Asset, n: number) => ({ id: `s${Date.now()}${n}`, assetId: a.id, caption: "Describe this step", duration: Math.max(2.4, Math.min(3.2, a.duration ?? 3.2)), tap: a.suggestedTap, motion: "zoom" as const, trimStart: 0 });
 
-const view = () => ({ ...state, agent, agentReady: !!process.env.ANTHROPIC_API_KEY });
-app.get("/api/state", (_q, r) => { r.json(view()); });
+app.post("/api/projects", async (q, r) => {
+  const { template, sample: useSample } = z.strictObject({ template: z.enum(TEMPLATE_IDS), sample: z.boolean().default(false) }).parse(q.body);
+  const id = `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, at = now();
+  const p: Project = { id, name: "Untitled video", template, createdAt: at, updatedAt: at, assets: {}, guidelines: null, plan: null, iterations: [], versions: [], job: null, publication: null };
+  if (useSample) {
+    const list = await loadSample();
+    for (const a of list) p.assets[a.id] = a;
+    const plan = samplePlan(list, template);
+    p.name = "Reloop sample";
+    // The sample starts from the brand and brief only: Generate writes the copy.
+    p.plan = { ...blank(plan.brand.name, template), brand: plan.brand, brief: plan.brief, cta: { ...plan.cta, text: "Try it today", button: "Download" }, steps: list.slice(0, 3).map((a, i) => newStep(a, i)) };
+  }
+  db.projects.push(p);
+  await save();
+  r.json({ id });
+});
 
-app.post("/api/assets", upload.array("files", 10), async (q, r) => {
+app.get("/api/projects/:id", (q, r) => { r.json(view(find(q.params.id))); });
+
+app.patch("/api/projects/:id", async (q, r) => {
+  const p = find(q.params.id);
+  const body = z.strictObject({ name: z.string().trim().min(1).max(60).optional(), template: z.enum(TEMPLATE_IDS).optional() }).parse(q.body);
+  if (busy(p)) throw new BadInput("Wait for the current job to finish.");
+  if (body.name) p.name = body.name;
+  if (body.template) { p.template = body.template; if (p.plan) p.plan = { ...p.plan, template: body.template }; }
+  await touch(p); r.json(view(p));
+});
+
+/* ---------- References: screens, recordings and brand guidelines ---------- */
+app.post("/api/projects/:id/assets", upload.array("files", LIMITS.files), async (q, r) => {
+  const p = find(q.params.id);
   const errors: string[] = [], added: Asset[] = [];
   for (const f of (q.files as Express.Multer.File[]) ?? []) {
     try {
       const name = Buffer.from(f.originalname, "latin1").toString("utf8");
       // Some systems send recordings without a media type.
       const mime = /^(image|video)\//.test(f.mimetype) ? f.mimetype : /\.(mp4|mov|m4v|webm)$/i.test(name) ? "video/mp4" : /\.(png|jpe?g|webp)$/i.test(name) ? "image/png" : null;
-      if (!mime) throw new BadInput(`${name}: upload an image or a screen recording.`);
+      if (!mime) throw new BadInput(`${name}: upload PNG, JPG or WebP screenshots, or MP4, MOV or WebM recordings.`);
       const a = await ingest(f.path, name, mime);
-      if (a.duration !== null && a.duration < 2.4) throw new BadInput(`${name}: the recording is ${a.duration.toFixed(1)}s. A step needs at least 2.4s.`);
-      state.assets[a.id] = a; added.push(a);
+      if (a.duration !== null && a.duration < LIMITS.minRecording) throw new BadInput(`${name}: the recording is ${a.duration.toFixed(1)}s. It needs at least ${LIMITS.minRecording}s.`);
+      p.assets[a.id] = a; added.push(a);
     } catch (e) {
       if (!(e instanceof BadInput)) console.error(e);
       errors.push(e instanceof BadInput ? e.message : `${f.originalname}: this file couldn't be processed.`);
     } finally { await unlink(f.path).catch(() => {}); }
   }
   if (added.length) {
-    state.plan ??= blank(added.find((a) => a.accent)?.accent ?? undefined);
-    for (const a of added) if (state.plan.steps.length < 4 && !state.plan.steps.some((s) => s.assetId === a.id)) state.plan.steps.push(newStep(a, state.plan.steps.length + 1));
+    if (p.name === "Untitled video") p.name = added[0].name.replace(/\.[^.]+$/, "").slice(0, 60);
+    p.plan ??= blank("Your app", p.template, added.find((a) => a.accent)?.accent);
+    for (const a of added) if (p.plan.steps.length < 4 && !p.plan.steps.some((s) => s.assetId === a.id)) p.plan.steps.push(newStep(a, p.plan.steps.length + 1));
   }
-  await save();
-  r.json({ state: view(), errors });
+  await touch(p);
+  r.json({ project: view(p), errors });
 });
 
-app.put("/api/plan", async (q, r) => { state.plan = checkPlan(q.body); await save(); r.json({ ok: true }); });
-
-app.post("/api/sample", async (_q, r) => {
-  const list = await Promise.all(SAMPLE_FILES.map(([f, m]) => ingest(path.resolve("demo/screens", f), f, m)));
-  for (const a of list) state.assets[a.id] = a;
-  state.plan = samplePlan(list);
-  await save();
-  r.json({ state: view(), errors: [] });
+app.delete("/api/projects/:id/assets/:aid", async (q, r) => {
+  const p = find(q.params.id);
+  if (busy(p)) throw new BadInput("Wait for the current job to finish.");
+  const aid = String(q.params.aid);
+  delete p.assets[aid];
+  if (p.plan) {
+    p.plan.steps = p.plan.steps.filter((s) => s.assetId !== aid);
+    if (p.plan.reward.assetId === aid) p.plan.reward.assetId = null;
+  }
+  await touch(p); r.json(view(p));
 });
 
+app.post("/api/projects/:id/guidelines", guideUpload.single("file"), async (q, r) => {
+  const p = find(q.params.id);
+  if (!q.file) throw new BadInput("Choose a file.");
+  try { p.guidelines = await fromFile(q.file.path, Buffer.from(q.file.originalname, "latin1").toString("utf8")); }
+  finally { await unlink(q.file.path).catch(() => {}); }
+  await touch(p); r.json(view(p));
+});
+app.post("/api/projects/:id/guidelines/link", async (q, r) => {
+  const p = find(q.params.id);
+  const { url } = z.strictObject({ url: z.string().max(2000) }).parse(q.body);
+  p.guidelines = await fromLink(url);
+  await touch(p); r.json(view(p));
+});
+app.delete("/api/projects/:id/guidelines", async (q, r) => { const p = find(q.params.id); p.guidelines = null; await touch(p); r.json(view(p)); });
+
+app.put("/api/projects/:id/plan", async (q, r) => {
+  const p = find(q.params.id);
+  if (p.job && !p.job.finishedAt) throw new BadInput("The agent is writing. Wait for it to finish.");
+  p.plan = checkPlan(p, q.body); await touch(p); r.json({ ok: true });
+});
+
+/** Everyday template with realistic hands: one Gemini photo per moment. On failure, illustrated hands. */
+async function withPhotos(plan: Plan, job: Job): Promise<Plan> {
+  if (plan.template !== "everyday" || plan.hands !== "photo") return plan;
+  if (!geminiKey()) { job.log.push({ kind: "info", text: "No Gemini key on the server, so the hands are illustrated." }); return { ...plan, hands: "illustrated", photos: [] }; }
+  job.log.push({ kind: "info", text: `Making ${plan.steps.length + 1} realistic photos with Gemini…` });
+  try {
+    const photos = await photosFor(plan, (n, of) => job.log.push({ kind: "info", text: `Photo ${n} of ${of} ready` }));
+    return planSchema.parse({ ...plan, photos });
+  } catch (e) {
+    if (!(e instanceof PhotoFailed)) console.error(e);
+    job.log.push({ kind: "info", text: `Realistic hands skipped: ${e instanceof PhotoFailed ? e.message : "the photos failed."}` });
+    return { ...plan, hands: "illustrated", photos: [] };
+  }
+}
+
+/* ---------- Generate: the agent writes the ad, or the template's placeholders fill it without a key ---------- */
+const GUIDANCE: Record<TemplateId, string> = {
+  steps: "Captions are short instructions, like 'Snap a photo'.",
+  "in-use": "Write like a creator narrating their own screen, first person and lower case, for example 'pricing it at $45'. The hook can start with 'POV:'.",
+  everyday: "Each caption names a moment of an ordinary day and what the app does in it, for example 'On the bus. Price set.' The hook sets the scene of the day.",
+};
+const jpegOf = async (a: Asset) => (await sharp(a.kind === "image" ? abs(a.master) : await frameAt(abs(a.master), 0)).resize({ width: 900, height: 1100, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer()).toString("base64");
+const files = `${internal}/files/`;
 const urlsFor = (assets: Record<string, Asset>, swap?: { assetId: string; master: string } | null) =>
   Object.fromEntries(Object.values(assets).map((a) => [a.id, { ...a, url: `${internal}/files/${swap?.assetId === a.id ? swap.master : a.master}` }]));
 
-const agent: { running: boolean; log: LogEntry[] } = { running: false, log: [] };
-app.post("/api/agent", async (q, r) => {
-  const { request } = z.strictObject({ request: z.string().max(500).default("") }).parse(q.body ?? {});
-  if (!process.env.ANTHROPIC_API_KEY) throw new BadInput("The agent needs an API key. Set ANTHROPIC_API_KEY and restart the server.");
-  if (!state.plan || !Object.keys(state.assets).length) throw new BadInput("Upload a screen first.");
-  if (agent.running) throw new BadInput("The agent is already working.");
-  agent.running = true; agent.log = [];
+app.post("/api/projects/:id/generate", async (q, r) => {
+  const p = find(q.params.id);
+  const { request } = z.strictObject({ request: z.string().trim().max(500).default("") }).parse(q.body ?? {});
+  if (!p.plan || !screens(p).length) throw new BadInput("Upload at least one screen first.");
+  if (busy(p)) throw new BadInput("Wait for the current job to finish.");
+  const started = Date.now(), job: Job = (p.job = { kind: "generate", startedAt: now(), log: [] });
+  const record = async (draft: Plan, byAgent: boolean, note?: string) => {
+    const plan = await withPhotos(draft, job);
+    const extra = plan.hands !== draft.hands ? " Realistic hands couldn't be made, so this version uses illustrated hands." : "";
+    const it: Iteration = { n: p.iterations.length + 1, at: now(), kind: p.iterations.length ? (request ? "changes" : "generated") : "generated", request: request || undefined, plan, seconds: (Date.now() - started) / 1000, byAgent, note: (note ?? "") + extra || undefined };
+    p.iterations.push(it); p.plan = plan;
+  };
   r.json({ ok: true });
+  await save();
   try {
-    const assets = structuredClone(state.assets), base = structuredClone(state.plan);
+    if (!process.env.ANTHROPIC_API_KEY) {
+      // No key: the template's structure with placeholder copy, for the person to write.
+      const base = p.plan;
+      const plan = planSchema.parse({ ...base, steps: base.steps.length ? base.steps : screens(p).slice(0, 4).map((a, i) => newStep(a, i)) });
+      await record(plan, false, "The agent is off because the server has no Anthropic API key. The template is filled with placeholder copy for you to edit.");
+      return;
+    }
+    const assets = structuredClone(p.assets), base = structuredClone(p.plan);
     await verifyAssets(Object.values(assets));
     const catalog = catalogOf(assets, base.brief);
-    const images = Object.fromEntries(await Promise.all(catalog.screens.map(async (s) => [s.id, (await sharp(s.asset.kind === "image" ? abs(s.asset.master) : await frameAt(abs(s.asset.master), 0)).resize({ width: 900, height: 1100, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer()).toString("base64")])));
-    const { draft } = await runAgent({ client: liveClient(), catalog, base, images, request, log: (e) => agent.log.push(e), preview: (plan) => storyboard({ plan, assets: urlsFor(assets) }) });
+    const images = Object.fromEntries(await Promise.all(catalog.screens.map(async (s) => [s.id, await jpegOf(s.asset)])));
+    const g = p.guidelines, info = templateInfo(p.template);
+    const context = `<template name="${info.name}">${info.description} ${GUIDANCE[p.template]}</template>`
+      + (g?.text ? `\n<brand_guidelines source="${g.source === "link" ? g.url : g.name}">\n${g.text.slice(0, 15000)}\n</brand_guidelines>` : "");
+    const contextImage = g?.image ? (await readFile(abs(g.image))).toString("base64") : undefined;
+    const out = await runAgent({ client: liveClient(), catalog, base, images, request, context, contextImage, log: (e) => job.log.push(e), preview: (plan) => storyboard({ plan, assets: urlsFor(assets), files }) });
     // Compiled again from the project as it is now, so protected values are the person's latest ones.
-    state.plan = compile(draft, state.plan!, catalog);
-    await save();
+    await record(compile(out.draft, p.plan!, catalog), true, out.note);
   } catch (e) {
     if (!(e instanceof AgentFailed || e instanceof Tampered)) console.error(e);
-    agent.log.push({ kind: "error", text: e instanceof AgentFailed || e instanceof Tampered ? e.message
+    job.error = e instanceof AgentFailed || e instanceof Tampered ? e.message
       : e instanceof Anthropic.AuthenticationError ? "The API key was rejected. Check ANTHROPIC_API_KEY."
       : e instanceof Anthropic.RateLimitError ? "The API rate limit was reached. Wait a minute and try again."
       : e instanceof Anthropic.APIConnectionError ? "The Claude API couldn't be reached. Check the server's network access."
-      : "The agent stopped unexpectedly. Your ad wasn't changed." });
-  } finally { agent.running = false; }
+      : "The agent stopped unexpectedly. Your ad wasn't changed.";
+    job.log.push({ kind: "error", text: job.error });
+  } finally { job.finishedAt = now(); await touch(p); }
 });
 
+/* ---------- Design audit and export: render, then compare the video with the uploads ---------- */
 let queue: Promise<unknown> = Promise.resolve();
-async function produce(v: Version, assets: Record<string, Asset>) {
+async function produce(p: Project, v: Version, assets: Record<string, Asset>) {
+  const started = Date.now();
   try {
     const dir = `versions/${v.id}`;
     await mkdir(abs(dir), { recursive: true });
-    v.stage = "rendering";
+    v.stage = "rendering"; v.startedAt = now();
     await verifyAssets(Object.values(assets));
     const swap = v.simulate ? await damage(v.simulate as Damage, v.plan, assets, `${dir}/ui`) : null;
     if (swap) v.damaged = swap.what;
-    // The QA is never told about the damage: it only gets the MP4 and the original uploads.
-    await render({ plan: v.plan, assets: urlsFor(assets, swap) }, `${dir}/ad.mp4`, (p) => { v.progress = p; });
+    // The audit is never told about the damage: it only gets the MP4 and the original uploads.
+    await render({ plan: v.plan, assets: urlsFor(assets, swap), files }, `${dir}/ad.mp4`, (n) => { v.progress = n; });
     v.stage = "checking";
     v.report = await runQa(abs(`${dir}/ad.mp4`), v.plan, assets, dir);
     v.file = `${dir}/ad.mp4`;
@@ -161,41 +321,79 @@ async function produce(v: Version, assets: Record<string, Asset>) {
     v.stage = "error";
     v.error = e instanceof Tampered || (e instanceof Error && /No (price|text)/.test(e.message)) ? e.message : "The render failed. Try again; if it repeats, check the screens in this version.";
   }
-  await save();
+  v.seconds = (Date.now() - started) / 1000;
+  await touch(p);
 }
-app.post("/api/render", async (q, r) => {
-  if (!state.plan) throw new BadInput("Upload a screen first.");
-  const { simulate } = z.object({ simulate: z.enum(DAMAGES).nullable().default(null) }).parse(q.body ?? {});
-  if (state.versions.some((v) => v.stage !== "done" && v.stage !== "error")) throw new BadInput("A render is already running.");
-  const n = (state.versions[0]?.n ?? 0) + 1;
-  const v: Version = { id: `v${n}-${Date.now().toString(36)}`, n, createdAt: new Date().toISOString(), plan: checkPlan(state.plan), simulate, stage: "queued", progress: 0, approved: false };
-  state.versions.unshift(v);
-  queue = queue.then(() => produce(v, structuredClone(state.assets)));
-  await save();
-  r.json({ id: v.id });
+const cleared = (v: Version) => v.stage === "done" && !v.simulate && (v.report?.status === "pass" || (v.report?.status === "review" && v.approved));
+
+app.post("/api/projects/:id/render", async (q, r) => {
+  const p = find(q.params.id);
+  const { purpose, simulate } = z.strictObject({ purpose: z.enum(["audit", "export"]), simulate: z.enum(DAMAGES).nullable().default(null) }).parse(q.body ?? {});
+  if (!p.plan || !p.plan.steps.length) throw new BadInput("Generate the video first.");
+  if (busy(p)) throw new BadInput("Wait for the current job to finish.");
+  const plan = checkPlan(p, p.plan);
+  // Export reuses an audited render of exactly this plan.
+  const ready = !simulate && p.versions.find((v) => same(v.plan, plan) && cleared(v));
+  if (purpose === "export" && ready) { r.json({ id: ready.id, reused: true }); return; }
+  // Manual edits since the last iteration become an iteration of their own.
+  const last = p.iterations.at(-1);
+  if (!last || !same(last.plan, plan)) p.iterations.push({ n: p.iterations.length + 1, at: now(), kind: "edit", plan, seconds: 0, byAgent: false });
+  const n = (p.versions[0]?.n ?? 0) + 1;
+  const v: Version = { id: `${p.id}-v${n}-${Date.now().toString(36)}`, n, iteration: p.iterations.length, createdAt: now(), plan, purpose: simulate ? "simulation" : purpose, simulate, stage: "queued", progress: 0, approved: false };
+  p.versions.unshift(v);
+  queue = queue.then(() => produce(p, v, structuredClone(p.assets)));
+  await touch(p);
+  r.json({ id: v.id, reused: false });
 });
 
-const find = (q: Request) => { const v = state.versions.find((x) => x.id === q.params.id); if (!v) throw new BadInput("That version doesn't exist."); return v; };
-app.post("/api/versions/:id/approve", async (q, r) => {
-  const v = find(q);
+const version = (p: Project, raw: unknown) => { const id = String(raw); const v = p.versions.find((x) => x.id === id); if (!v) throw new BadInput("That version doesn't exist."); return v; };
+app.post("/api/projects/:id/versions/:vid/approve", async (q, r) => {
+  const p = find(q.params.id), v = version(p, q.params.vid);
   if (v.simulate) throw new BadInput("A version with simulated damage can't be approved.");
   if (v.report?.status !== "review") throw new BadInput("Only versions marked for review can be approved.");
-  v.approved = true; await save(); r.json({ ok: true });
+  v.approved = true; await touch(p); r.json(view(p));
 });
-app.get("/api/versions/:id/download", async (q, r) => {
-  const v = find(q);
+app.get("/api/projects/:id/versions/:vid/download", async (q, r) => {
+  const p = find(q.params.id), v = version(p, q.params.vid);
   if (v.simulate) throw new BadInput("A version with simulated damage can't be downloaded.");
-  if (!v.file || !(v.report?.status === "pass" || (v.report?.status === "review" && v.approved))) throw new BadInput("This version hasn't passed QA, so it can't be downloaded.");
+  if (!v.file || !cleared(v)) throw new BadInput("This version hasn't passed the design audit, so it can't be exported.");
   if ((await hashFile(abs(v.file))) !== v.report!.sha256) throw new BadInput("This file changed after it was checked. Render it again.");
+  v.exportedAt ??= now(); await touch(p);
   r.download(abs(v.file), `${v.plan.brand.name.replace(/[^\w-]+/g, "-")}-v${v.n}.mp4`);
+});
+
+/* ---------- Publishing and performance (demo integration) ---------- */
+app.post("/api/projects/:id/publish", async (q, r) => {
+  const p = find(q.params.id);
+  const body = z.strictObject({
+    versionId: z.string(), via: z.enum(["tiktok-business", "manual"]),
+    platform: z.enum(["TikTok", "Instagram Reels", "YouTube Shorts", "Other"]).default("TikTok"),
+    url: z.string().trim().max(500).url().refine((u) => /^https?:\/\//i.test(u), "Use an http or https link").nullable().default(null),
+  }).parse(q.body);
+  const v = version(p, body.versionId);
+  if (!cleared(v)) throw new BadInput("Only a version that passed the design audit can be published.");
+  if (body.via === "tiktok-business" && !db.integration.connected) throw new BadInput("Connect TikTok Business first.");
+  p.publication = { versionId: v.id, platform: body.via === "tiktok-business" ? "TikTok" : body.platform, url: body.url, publishedAt: now(), via: body.via };
+  v.exportedAt ??= now();
+  await touch(p); r.json(view(p));
+});
+app.post("/api/integrations/tiktok", async (q, r) => {
+  const { connect, account } = z.strictObject({ connect: z.boolean(), account: z.string().trim().max(40).optional() }).parse(q.body);
+  db.integration = connect ? { connected: true, account: account || "Demo Business account", connectedAt: now(), lastImport: now() } : { connected: false, account: null, connectedAt: null, lastImport: null };
+  await save(); r.json(db.integration);
+});
+app.post("/api/integrations/tiktok/import", async (_q, r) => {
+  if (!db.integration.connected) throw new BadInput("Connect TikTok Business first.");
+  db.integration.lastImport = now(); await save(); r.json(db.integration);
 });
 
 app.use(express.static("dist"));
 app.use((e: any, _q: Request, r: Response, _n: NextFunction) => {
-  if (e instanceof z.ZodError) { const i = e.issues[0]; r.status(400).json({ error: `${i.path.join(" › ")}: ${i.message}` }); return; }
-  if (e instanceof BadInput || e instanceof multer.MulterError) { r.status(400).json({ error: e.message }); return; }
+  if (e instanceof z.ZodError) { const i = e.issues[0]; r.status(400).json({ error: `${i.path.join(" › ") || "Request"}: ${i.message}` }); return; }
+  if (e instanceof BadInput || e instanceof multer.MulterError) { r.status(400).json({ error: e instanceof multer.MulterError && e.code === "LIMIT_FILE_SIZE" ? "A file is over the size limit." : e.message }); return; }
   console.error(e);
   r.status(500).json({ error: "Something went wrong on the server." });
 });
 app.listen(PORT, () => console.log(`http://localhost:${PORT}`));
 prepare().catch(console.error);
+loadSample().catch(console.error);

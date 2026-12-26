@@ -182,7 +182,7 @@ export async function runQa(mp4: string, plan: Plan, assets: Record<string, Asse
     const results = await Promise.all(cps.map(async (cp, idx) => {
       const a = assets[cp.assetId], v = roundVisible(cp);
       const got = await raw(sharp(`${tmp}/${String(frames.indexOf(cp.frame) + 1).padStart(3, "0")}.png`).extract({ left: v.x, top: v.y, width: v.w, height: v.h }));
-      const radius = (RADIUS * cp.rect.w) / baseRect(a).w;
+      const radius = (RADIUS * cp.rect.w) / baseRect(a, plan.template).w;
       const ox = v.x - cp.rect.x, oy = v.y - cp.rect.y;
       const skip = (x: number, y: number) => {
         const X = Math.min(x + ox, cp.rect.w - x - ox), Y = Math.min(y + oy, cp.rect.h - y - oy);

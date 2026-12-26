@@ -1,0 +1,44 @@
+# Publishes the app to a Hugging Face Space (free hardware: 2 CPU, 16 GB) on every push to main.
+# Needs the Actions secrets HF_TOKEN (a Hugging Face token with write access) and APP_PASSWORD.
+# ANTHROPIC_API_KEY and GEMINI_API_KEY are copied to the Space as secrets when they are set here.
+name: Deploy to Hugging Face
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+concurrency: { group: deploy-hf, cancel-in-progress: true }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      APP_PASSWORD: ${{ secrets.APP_PASSWORD }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      SPACE_NAME: ${{ vars.HF_SPACE_NAME || 'creative-studio' }}
+    steps:
+      - if: env.HF_TOKEN == ''
+        run: echo "::notice::Add the HF_TOKEN secret to deploy to Hugging Face." 
+      - if: env.HF_TOKEN != '' && env.APP_PASSWORD == ''
+        run: { echo "::error::Add the APP_PASSWORD secret first: the app never goes online without a password."; exit 1; }
+      - if: env.HF_TOKEN != ''
+        uses: actions/checkout@v4
+      - if: env.HF_TOKEN != ''
+        run: pip install --quiet "huggingface_hub>=0.30"
+      - if: env.HF_TOKEN != ''
+        shell: python
+        run: |
+          import os, pathlib
+          from huggingface_hub import HfApi
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          space = f"{api.whoami()['name']}/{os.environ['SPACE_NAME']}"
+          # Created private: only you can open it until you make it public in the Space's settings.
+          api.create_repo(space, repo_type="space", space_sdk="docker", private=True, exist_ok=True)
+          for key in ["APP_PASSWORD", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"]:
+              if os.environ.get(key):
+                  api.add_space_secret(space, key, os.environ[key])
+          readme = pathlib.Path("README.md")
+          readme.write_text("---\ntitle: Creative Studio for Apps\nemoji: 🎬\ncolorFrom: gray\ncolorTo: red\nsdk: docker\napp_port: 4300\npinned: false\n---\n\n" + readme.read_text())
+          api.upload_folder(folder_path=".", repo_id=space, repo_type="space", commit_message=f"Deploy {os.environ['GITHUB_SHA'][:7]}",
+                            ignore_patterns=[".git/*", ".github/*", "node_modules/*", "data/*", "dist/*"], delete_patterns=["*"])
+          host = space.replace("/", "-").replace("_", "-").lower()
+          print(f"::notice::Deployed to https://huggingface.co/spaces/{space} — app link: https://{host}.hf.space (user name: demo)")

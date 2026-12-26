@@ -1,4 +1,4 @@
-# Locked UI 
+# Creative Studio for Apps
 
 Turns app screenshots and screen recordings into a 15 to 20 second vertical ad without redrawing the interface, then checks the finished MP4 against the originals.
 Independent interview concept. Not a TikTok product.
@@ -16,6 +16,10 @@ Independent interview concept. Not a TikTok product.
 Open http://localhost:4300. Without a key everything works except the agent. The first render downloads a headless Chromium.
 
 **On a server:** the `Dockerfile` runs the app on a machine with at least 4 GB of memory and refuses to start without `APP_PASSWORD`. Set `DATA_DIR` to a persistent disk to keep projects between restarts.
+
+**On Hugging Face Spaces (free, 2 CPU and 16 GB):** add the Actions secrets `HF_TOKEN` (a Hugging Face token with write access) and `APP_PASSWORD`, plus `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` if you want the agent and realistic hands. Every push to main deploys to a private Space called `creative-studio`; make it public in the Space's settings to share the link. Sign in with the user name `demo`. Projects are lost when the Space restarts.
+
+**Realistic hands:** with `GEMINI_API_KEY` set, the everyday template asks a Gemini image model for photos of hands holding a phone with a blank green screen. Code finds the green screen and places the real UI there; a photo with a tilted or covered screen is discarded. `GEMINI_IMAGE_MODEL` picks the model.
 
 **From GitHub Actions:** add `ANTHROPIC_API_KEY` as an Actions secret and run "Make an ad with the live agent". The video and the agent's log are attached to the run.
 

@@ -1,4 +1,5 @@
 import "@fontsource-variable/bricolage-grotesque/index.css";
+import "@fontsource-variable/tiktok-sans/index.css";
 import React from "react";
 import {
   AbsoluteFill, Sequence, continueRender, delayRender, random,
@@ -6,17 +7,24 @@ import {
 } from "remotion";
 import { FPS, H, W, type Asset, type Plan } from "../plan";
 import {
-  HOOK_PANEL, PANEL, anim, hookProgress, hookRect, rewardRect, scenes, stepBeats, stepRect, type Scene,
+  HOOK_PANEL, PANEL, anim, hookProgress, hookRect, photoDrop, photoOf, rewardRect, scenes, stepBeats, stepRect, type Scene,
 } from "../timeline";
+import { HandBack, Thumb } from "./Hand";
+import { PhotoBackdrop, TapRing } from "./Photo";
 import { LockedScreen } from "./LockedScreen";
 
-export type AdProps = { plan: Plan; assets: Record<string, Asset & { url: string }> };
+export type AdProps = {
+  plan: Plan; assets: Record<string, Asset & { url: string }>;
+  /** Where data files are served, for photo backdrops. */
+  files?: string;
+};
 const FONT = "'Bricolage Grotesque Variable', sans-serif";
+const SANS = "'TikTok Sans Variable', Arial, sans-serif";
 
 const useFont = () => {
   const [h] = React.useState(() => delayRender("font"));
   React.useEffect(() => {
-    document.fonts.load(`700 80px ${FONT}`).finally(() => continueRender(h));
+    Promise.all([document.fonts.load(`700 80px ${FONT}`), document.fonts.load(`700 60px ${SANS}`)]).finally(() => continueRender(h));
   }, [h]);
 };
 
@@ -36,8 +44,8 @@ const Panel: React.FC<{ height: number; color: string; children?: React.ReactNod
   }}>{children}</div>
 );
 
-const Words: React.FC<{ text: string; size: number; t: number; gap?: number }> = ({ text, size, t, gap = 3 }) => (
-  <div style={{ fontFamily: FONT, fontWeight: 750, fontSize: size, lineHeight: 1.02, letterSpacing: "-0.03em", textWrap: "balance" }}>
+const Words: React.FC<{ text: string; size: number; t: number; gap?: number; font?: string; center?: boolean }> = ({ text, size, t, gap = 3, font = FONT, center }) => (
+  <div style={{ textAlign: center ? "center" : undefined, fontFamily: font, fontWeight: 750, fontSize: size, lineHeight: 1.02, letterSpacing: "-0.03em", textWrap: "balance" }}>
     {text.split(/\s+/).filter(Boolean).map((w, i) => {
       const p = spring({ frame: t - i * gap, fps: FPS, config: { damping: 16, stiffness: 190 } });
       return <span key={i} style={{ display: "inline-block", marginRight: "0.24em", opacity: Math.min(1, p * 1.5), transform: `translateY(${(1 - p) * 60}px)` }}>{w}</span>;
@@ -70,7 +78,7 @@ const Hook: React.FC<{ s: Scene & { type: "hook" }; p: AdProps }> = ({ s, p }) =
   const k = hookProgress(s, t);
   return (
     <>
-      <LockedScreen a={a} rect={hookRect(a, s, t)} time={s.trimStart} frozen />
+      <LockedScreen a={a} rect={hookRect(a, s, t, "steps")} time={s.trimStart} frozen />
       <Panel height={anim.mix(HOOK_PANEL, PANEL, k)} color={p.plan.brand.ink}>
         <div style={{ opacity: 1 - k * 1.6, width: "100%", marginBottom: 60 }}><Words text={p.plan.hook.text} size={fit(p.plan.hook.text, 158, 96)} t={t} /></div>
       </Panel>
@@ -81,7 +89,7 @@ const Hook: React.FC<{ s: Scene & { type: "hook" }; p: AdProps }> = ({ s, p }) =
 const StepScene: React.FC<{ s: Scene & { type: "step" }; p: AdProps }> = ({ s, p }) => {
   const t = useCurrentFrame();
   const { step, index } = s;
-  const a = p.assets[step.assetId], k = stepBeats(step), r = stepRect(a, step, t);
+  const a = p.assets[step.assetId], k = stepBeats(step, "steps"), r = stepRect(a, step, t, "steps");
   const prev = index > 0 ? p.plan.steps[index - 1] : null;
   const slide = prev ? 1 - anim.ease(t / k.slideEnd) : 0;
   const pa = prev ? p.assets[prev.assetId] : null;
@@ -126,7 +134,7 @@ const Reward: React.FC<{ s: Scene & { type: "reward" }; p: AdProps }> = ({ s, p 
       <div style={{ position: "absolute", left: W / 2 - 1300, top: 1100 - 1300, width: 2600, height: 2600, borderRadius: 9999, background: brand.primary, transform: `scale(${wipe})` }} />
       {/* The celebration sits behind the screen, so it never covers UI. */}
       {reward.effect !== "none" && <Confetti t={t} mode={reward.effect} colors={[brand.ink, "#FFFFFF", brand.stage, "#FFC93C"]} />}
-      <LockedScreen a={a} rect={rewardRect(a, t)} time={s.trimStart} frozen />
+      <LockedScreen a={a} rect={rewardRect(a, t, "steps")} time={s.trimStart} frozen />
       <Panel height={PANEL + 20} color={brand.ink}>
         <div>
           <Words text={reward.text} size={fit(reward.text, 138, 90)} t={t} />
@@ -158,15 +166,159 @@ const Cta: React.FC<{ p: AdProps }> = ({ p }) => {
   );
 };
 
+/* ---------- Someone using the app: point of view, sticker captions, screens scroll into each other. ---------- */
+
+const Ambient: React.FC<{ p: AdProps }> = ({ p }) => {
+  const t = useCurrentFrame();
+  const blob = (x: number, y: number, r: number, c: string) => <div style={{ position: "absolute", left: x - r, top: y - r, width: 2 * r, height: 2 * r, borderRadius: 9999, background: `radial-gradient(circle, ${c}66 0%, ${c}00 70%)` }} />;
+  return <AbsoluteFill style={{ background: p.plan.brand.stage }}>
+    {blob(220 + Math.sin(t / 40) * 60, 380 + Math.cos(t / 50) * 40, 620, p.plan.brand.primary)}
+    {blob(880 + Math.cos(t / 45) * 50, 1500 + Math.sin(t / 38) * 60, 700, p.plan.brand.ink)}
+  </AbsoluteFill>;
+};
+
+const Chip: React.FC<{ text: string; t: number; size: number; bg?: string; top: number }> = ({ text, t, size, bg = "#FFFFFF", top }) => {
+  const pop = spring({ frame: t - 3, fps: FPS, config: { damping: 13, stiffness: 200 } });
+  return (
+    <div style={{ position: "absolute", left: 70, right: 70, top, display: "flex", justifyContent: "center" }}>
+      <div style={{
+        background: bg, color: readable(bg), fontFamily: SANS, fontWeight: 700, fontSize: size, lineHeight: 1.12, textAlign: "center",
+        padding: "18px 30px 22px", borderRadius: 22, maxWidth: "100%", textWrap: "balance", transform: `scale(${pop})`, boxShadow: "0 8px 0 rgba(0,0,0,.12)",
+      }}>{text}</div>
+    </div>
+  );
+};
+
+const UseHook: React.FC<{ s: Scene & { type: "hook" }; p: AdProps }> = ({ s, p }) => {
+  const t = useCurrentFrame();
+  const a = p.assets[s.assetId];
+  return <>
+    <LockedScreen a={a} rect={hookRect(a, s, t, "in-use")} time={s.trimStart} frozen layout="in-use" />
+    <Chip text={p.plan.hook.text} t={t} size={fit(p.plan.hook.text, 66, 50)} top={70} />
+  </>;
+};
+
+const UseStep: React.FC<{ s: Scene & { type: "step" }; p: AdProps }> = ({ s, p }) => {
+  const t = useCurrentFrame();
+  const { step, index } = s;
+  const a = p.assets[step.assetId], k = stepBeats(step, "in-use"), r = stepRect(a, step, t, "in-use");
+  const prev = index > 0 ? p.plan.steps[index - 1] : p.plan.steps[0];
+  const pa = p.assets[prev.assetId];
+  const prevTime = index > 0 ? (Math.round(prev.trimStart * FPS) + Math.round(prev.duration * FPS) - 1) / FPS : prev.trimStart;
+  const slide = index > 0 ? 1 - anim.ease(t / k.slideEnd) : 0;
+  return <>
+    <LockedScreen a={a} rect={r} time={step.trimStart} slide={slide} axis="y" previous={{ a: pa, time: prevTime }} layout="in-use" />
+    {step.tap && <Finger x={r.x + step.tap.x * r.w} y={r.y + step.tap.y * r.h} t={t} start={k.finger} tap={k.tap} />}
+    <Chip text={step.caption} t={t} size={fit(step.caption, 60, 46)} top={110} />
+  </>;
+};
+
+const UseReward: React.FC<{ s: Scene & { type: "reward" }; p: AdProps }> = ({ s, p }) => {
+  const t = useCurrentFrame();
+  const { reward, brand } = p.plan;
+  const a = p.assets[s.assetId];
+  return <>
+    {reward.effect !== "none" && <Confetti t={t} mode={reward.effect} colors={[brand.primary, brand.ink, "#FFFFFF", "#FFC93C"]} />}
+    <LockedScreen a={a} rect={rewardRect(a, t, "in-use")} time={s.trimStart} frozen layout="in-use" />
+    <Chip text={reward.text} t={t} size={fit(reward.text, 74, 56)} bg={brand.primary} top={60} />
+    {reward.subtext && <Chip text={reward.subtext} t={t - 8} size={40} top={205} />}
+  </>;
+};
+
+/* ---------- App in everyday life: moments of the day, a hand holds the phone, the thumb taps. ---------- */
+
+const MOMENTS: [string, string][] = [["#FFE7C2", "#FFB386"], ["#D9EFFF", "#8DC4F0"], ["#FFDCCF", "#EE927F"], ["#2E3060", "#6B4A86"]];
+const Moment: React.FC<{ i: number; colors?: [string, string] }> = ({ i, colors }) => {
+  const t = useCurrentFrame();
+  const [a, b] = colors ?? MOMENTS[i % MOMENTS.length];
+  return <AbsoluteFill style={{ background: `linear-gradient(180deg, ${a} 0%, ${b} 100%)` }}>
+    {Array.from({ length: 9 }, (_, n) => {
+      const r = 60 + random(`r${i}${n}`) * 140, x = random(`x${i}${n}`) * W, y = random(`y${i}${n}`) * H + Math.sin((t + n * 20) / 30) * 18;
+      return <div key={n} style={{ position: "absolute", left: x - r, top: y - r, width: 2 * r, height: 2 * r, borderRadius: 999, background: "radial-gradient(circle, rgba(255,255,255,.45) 0%, rgba(255,255,255,0) 70%)" }} />;
+    })}
+  </AbsoluteFill>;
+};
+
+const MomentText: React.FC<{ text: string; t: number; enter: number; bg: string; big: number; small: number; light?: boolean }> = ({ text, t, enter, bg, big, small, light }) => {
+  const m = enter ? anim.ease((t - enter) / 12) : 1;
+  return <div style={{ position: "absolute", left: 84, right: 84, top: anim.mix(720, 150, m), color: light && m > 0.5 ? "#FFFFFF" : readable(bg), textShadow: light && m > 0.5 ? "0 2px 18px rgba(0,0,0,.45)" : undefined }}>
+    <Words text={text} size={anim.mix(big, small, m)} t={t} center />
+  </div>;
+};
+
+const LifeHook: React.FC<{ p: AdProps }> = ({ p }) => {
+  const t = useCurrentFrame();
+  return <>
+    <Moment i={0} />
+    <div style={{ position: "absolute", left: 84, right: 84, top: 640, color: readable(MOMENTS[0][0]) }}>
+      <Words text={p.plan.hook.text} size={fit(p.plan.hook.text, 140, 92)} t={t} center />
+    </div>
+  </>;
+};
+
+const LifeStep: React.FC<{ s: Scene & { type: "step" }; p: AdProps }> = ({ s, p }) => {
+  const t = useCurrentFrame();
+  const { step, index } = s;
+  const photo = photoOf(p.plan, index);
+  const a = p.assets[step.assetId], k = stepBeats(step, "everyday"), r = stepRect(a, step, t, "everyday", photo);
+  const target = step.tap && { x: r.x + step.tap.x * r.w, y: r.y + step.tap.y * r.h };
+  if (photo) return <>
+    <Moment i={index} />
+    <PhotoBackdrop photo={photo} files={p.files ?? "/files/"} dy={photoDrop(t, k.enter)} />
+    <LockedScreen a={a} rect={r} time={step.trimStart} layout="everyday" bare />
+    <TapRing t={t} tap={k.tap} target={target} />
+    <MomentText text={step.caption} t={t} enter={k.enter} bg={MOMENTS[index % MOMENTS.length][0]} big={fit(step.caption, 120, 84)} small={fit(step.caption, 82, 60)} light />
+  </>;
+  return <>
+    <Moment i={index} />
+    <HandBack rect={r} skin={p.plan.skin} />
+    <LockedScreen a={a} rect={r} time={step.trimStart} layout="everyday" />
+    <Thumb rect={r} skin={p.plan.skin} t={t} start={k.finger} tap={k.tap} target={target} />
+    <MomentText text={step.caption} t={t} enter={k.enter} bg={MOMENTS[index % MOMENTS.length][0]} big={fit(step.caption, 120, 84)} small={fit(step.caption, 82, 60)} />
+  </>;
+};
+
+const LifeReward: React.FC<{ s: Scene & { type: "reward" }; p: AdProps }> = ({ s, p }) => {
+  const t = useCurrentFrame();
+  const { reward, brand } = p.plan;
+  const photo = photoOf(p.plan, p.plan.steps.length);
+  const a = p.assets[s.assetId], r = rewardRect(a, t, "everyday", photo);
+  if (photo) return <>
+    <PhotoBackdrop photo={photo} files={p.files ?? "/files/"} dy={0} />
+    <LockedScreen a={a} rect={r} time={s.trimStart} frozen layout="everyday" bare />
+    {reward.effect !== "none" && <Confetti t={t} mode={reward.effect} colors={[brand.primary, "#FFFFFF", "#FFC93C"]} />}
+    <div style={{ position: "absolute", left: 84, right: 84, top: 140, color: "#FFFFFF", textShadow: "0 2px 18px rgba(0,0,0,.45)" }}>
+      <Words text={reward.text} size={fit(reward.text, 120, 84)} t={t} center />
+      {reward.subtext && <div style={{ fontFamily: FONT, fontWeight: 500, fontSize: 46, marginTop: 12, textAlign: "center", opacity: anim.clamp((t - 10) / 8, 0, 1) }}>{reward.subtext}</div>}
+    </div>
+  </>;
+  return <>
+    <Moment i={0} colors={[brand.stage, brand.primary]} />
+    {reward.effect !== "none" && <Confetti t={t} mode={reward.effect} colors={[brand.ink, "#FFFFFF", "#FFC93C"]} />}
+    <HandBack rect={r} skin={p.plan.skin} />
+    <LockedScreen a={a} rect={r} time={s.trimStart} frozen layout="everyday" />
+    <Thumb rect={r} skin={p.plan.skin} t={t} start={0} tap={0} target={null} />
+    <div style={{ position: "absolute", left: 84, right: 84, top: 140, color: readable(brand.stage) }}>
+      <Words text={reward.text} size={fit(reward.text, 120, 84)} t={t} center />
+      {reward.subtext && <div style={{ fontFamily: FONT, fontWeight: 500, fontSize: 46, marginTop: 12, textAlign: "center", opacity: anim.clamp((t - 10) / 8, 0, 1) }}>{reward.subtext}</div>}
+    </div>
+  </>;
+};
+
 export const Ad: React.FC<AdProps> = (p) => {
   useFont();
+  const tpl = p.plan.template ?? "steps";
+  const scene = (s: Scene) => {
+    if (s.type === "cta") return <Cta p={p} />;
+    if (tpl === "in-use") return s.type === "hook" ? <UseHook s={s} p={p} /> : s.type === "step" ? <UseStep s={s} p={p} /> : <UseReward s={s} p={p} />;
+    if (tpl === "everyday") return s.type === "hook" ? <LifeHook p={p} /> : s.type === "step" ? <LifeStep s={s} p={p} /> : <LifeReward s={s} p={p} />;
+    return s.type === "hook" ? <Hook s={s} p={p} /> : s.type === "step" ? <StepScene s={s} p={p} /> : <Reward s={s} p={p} />;
+  };
   return (
     <AbsoluteFill style={{ background: p.plan.brand.stage, overflow: "hidden" }}>
-      {scenes(p.plan).map((s, i) => (
-        <Sequence key={i} from={s.from} durationInFrames={s.frames}>
-          {s.type === "hook" ? <Hook s={s} p={p} /> : s.type === "step" ? <StepScene s={s} p={p} /> : s.type === "reward" ? <Reward s={s} p={p} /> : <Cta p={p} />}
-        </Sequence>
-      ))}
+      {tpl === "in-use" && <Ambient p={p} />}
+      {scenes(p.plan).map((s, i) => <Sequence key={i} from={s.from} durationInFrames={s.frames}>{scene(s)}</Sequence>)}
     </AbsoluteFill>
   );
 };
+

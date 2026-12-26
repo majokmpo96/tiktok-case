@@ -1,0 +1,156 @@
+import { Player, type PlayerRef } from "@remotion/player";
+import React, { useMemo, useRef, useState } from "react";
+import { FPS, H, W, planSchema, totalSeconds, type Plan } from "../plan";
+import type { ProjectView, Version } from "../state";
+import { template } from "../templates";
+import { scenes, stepBeats, totalFrames } from "../timeline";
+import { Ad } from "../video/Ad";
+import { Connect } from "./Connect";
+import { Elapsed, api, file, go, json, secs, when } from "./api";
+import { Scenes } from "./Scenes";
+
+const VERDICT = {
+  pass: ["UI preserved", "Every checked frame matches your uploads."],
+  review: ["Needs your eye", "No confirmed UI damage, but a person should check what's listed below."],
+  fail: ["UI altered", "The video doesn't match your uploads, so it can't be exported."],
+} as const;
+const running = (v?: Version) => !!v && v.stage !== "done" && v.stage !== "error";
+const cleared = (v: Version) => v.stage === "done" && !v.simulate && (v.report?.status === "pass" || (v.report?.status === "review" && v.approved));
+
+function Progress({ v }: { v: Version }) {
+  const p = v.stage === "rendering" ? v.progress * 0.88 : v.stage === "checking" ? 0.93 : 0.02;
+  const label = v.stage === "queued" ? "Waiting for the renderer" : v.stage === "rendering" ? `Rendering the MP4 · ${Math.round(v.progress * 100)}%` : "Design audit · comparing frames with your uploads";
+  return <div className="job" role="status"><div className="row spread"><b>{v.purpose === "export" ? "Rendering for export" : v.purpose === "simulation" ? "Testing the audit" : "Running the design audit"}</b><Elapsed since={v.createdAt} /></div>
+    <p>{label}</p><div className="bar"><div style={{ width: `${p * 100}%` }} /></div></div>;
+}
+
+function Audit({ p, v, onApprove }: { p: ProjectView; v: Version; onApprove: () => void }) {
+  if (v.stage === "error" || !v.report) return <div className="verdict fail"><h3>Render stopped</h3><p>{v.error}</p></div>;
+  const r = v.report, [title, sub] = VERDICT[r.status];
+  return <div className="audit">
+    <div className={`verdict ${r.status}`}><h3>{v.approved ? "Approved by you" : title}</h3><p>{sub}</p>
+      <p className="small">Version {v.n} · iteration {v.iteration} · rendered and checked in {secs(v.seconds)}</p>
+      {v.damaged && <p className="sim"><b>Simulated damage:</b> {v.damaged}. The audit wasn't told.</p>}
+    </div>
+    {r.status === "review" && !v.simulate && !v.approved && <button className="btn black" onClick={onApprove}>Approve this version</button>}
+    {r.findings.map((f, i) => (
+      <article className="finding" key={i}>
+        <div className={`tag ${f.status}`}>{f.status === "fail" ? "Fail" : "Review"} · {f.where}</div>
+        <h4>{f.title}</h4><p>{f.detail}</p>
+        {f.expected && f.actual && <div className="pair">
+          <figure><figcaption>Your upload</figcaption><img src={file(f.expected)} alt="The area in your upload" /></figure>
+          <figure><figcaption>In the video</figcaption><img src={file(f.actual)} alt="The same area in the video" /></figure>
+        </div>}
+      </article>
+    ))}
+    <details><summary>{r.checkpoints.length} frames checked in {r.seconds.toFixed(0)}s</summary>
+      <table><thead><tr><th>Moment</th><th>Largest difference</th></tr></thead><tbody>{r.checkpoints.map((c, i) => <tr key={i}><td>{c.label} ({c.time.toFixed(1)}s)</td><td>{c.worst.toFixed(1)}</td></tr>)}</tbody></table>
+      <p className="note">0 to 255, worst 12 px tile. Review from 11, fail from 18.</p>
+    </details>
+    <p className="note">{template(p.template).name}: {r.checkpoints.length} key moments compared against the original files.</p>
+  </div>;
+}
+
+function Publish({ p, v, setProject, fail }: { p: ProjectView; v: Version; setProject: (x: ProjectView) => void; fail: (e: unknown) => void }) {
+  const [platform, setPlatform] = useState("TikTok");
+  const [url, setUrl] = useState("");
+  const pub = p.publication;
+  const send = (via: "tiktok-business" | "manual") => api<ProjectView>(`/api/projects/${p.id}/publish`, json("POST", { versionId: v.id, via, platform, url: url || null })).then(setProject).catch(fail);
+  return <div className="export">
+    <div className="verdict pass"><h3>Ready to export</h3><p>Version {v.n} passed the design audit. 1080 × 1920 MP4, {totalSeconds(v.plan).toFixed(1)}s.</p></div>
+    {v.plan.hands === "photo" && v.plan.photos.length > 0 && <p className="demo">This video has AI-generated photos (the hands and settings). Turn on the AI-generated content label when you post it.</p>}
+    <a className="btn black big" href={`/api/projects/${p.id}/versions/${v.id}/download`} onClick={() => setTimeout(() => api<ProjectView>(`/api/projects/${p.id}`).then(setProject), 1500)}>Download MP4</a>
+    {pub ? <div className="published"><b>Published on {pub.platform}</b><span>{when(pub.publishedAt)}{pub.via === "tiktok-business" ? " · through TikTok Business (demo)" : ""}</span>{pub.url && <a href={pub.url} target="_blank" rel="noopener noreferrer">Open the post</a>}
+      <button className="btn small" onClick={() => go(`/history/${p.id}`)}>See performance</button></div>
+      : <div className="publish">
+        <h4>Publish</h4>
+        <div className="row">{p.integration.connected ? <button className="btn go" onClick={() => send("tiktok-business")}>Publish to TikTok</button> : <Connect integration={p.integration} onChange={() => api<ProjectView>(`/api/projects/${p.id}`).then(setProject)} fail={fail} />}</div>
+        <details><summary>Published it somewhere else?</summary>
+          <div className="two"><label>Platform<select value={platform} onChange={(e) => setPlatform(e.target.value)}>{["TikTok", "Instagram Reels", "YouTube Shorts", "Other"].map((x) => <option key={x}>{x}</option>)}</select></label>
+            <label>Link to the post <small>Optional</small><input type="url" placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value)} /></label></div>
+          <button className="btn" onClick={() => send("manual")}>Mark as published</button>
+        </details>
+      </div>}
+  </div>;
+}
+
+type Props = { p: ProjectView; plan: Plan | null; edit: (plan: Plan) => void; setProject: (p: ProjectView) => void; fail: (e: unknown) => void; flush: () => Promise<void>; refresh: () => Promise<void> };
+
+export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Props) {
+  const player = useRef<PlayerRef>(null);
+  const [ask, setAsk] = useState("");
+  const [shown, setShown] = useState<string | null>(null);
+  const [sim, setSim] = useState("price");
+  const job = p.job, generating = !!job && !job.finishedAt;
+  const latest = p.versions[0], working = generating || running(latest);
+  const v = p.versions.find((x) => x.id === shown) ?? latest;
+  const it = p.iterations.at(-1);
+  const valid = plan && planSchema.safeParse(plan).success && plan.steps.length > 0 && plan.steps.every((s) => p.assets[s.assetId]);
+  const inputProps = useMemo(() => ({ plan: plan!, assets: Object.fromEntries(Object.values(p.assets).map((a) => [a.id, { ...a, url: file(a.master) }])) }), [plan, p.assets]);
+  const seek = (key: string) => {
+    if (!valid) return;
+    const s = scenes(plan).find((x) => (x.type === "step" ? x.step.id : x.type) === key);
+    if (s) player.current?.seekTo(s.from + (s.type === "step" ? stepBeats(s.step, plan.template).tap - 2 : Math.min(s.frames - 1, 40)));
+  };
+  const renderAs = async (purpose: "audit" | "export", simulate: string | null = null) => {
+    try { await flush(); const r = await api<{ id: string }>(`/api/projects/${p.id}/render`, json("POST", { purpose, simulate })); setShown(r.id); await refresh(); } catch (e) { fail(e); }
+  };
+  const again = async () => { try { await flush(); await api(`/api/projects/${p.id}/generate`, json("POST", { request: ask })); setAsk(""); await refresh(); } catch (e) { fail(e); } };
+
+  return (
+    <div className="review">
+      <main className="stage">
+        {valid && !generating ? <>
+          <div className="fit"><div><Player ref={player} component={Ad} inputProps={inputProps} durationInFrames={totalFrames(plan)} fps={FPS} compositionWidth={W} compositionHeight={H} style={{ width: "100%", height: "100%" }} controls loop autoPlay initiallyMuted acknowledgeRemotionLicense /></div></div>
+          <p className="meta">{template(p.template).name} · {totalSeconds(plan).toFixed(1)}s · preview</p>
+        </> : <div className="generating" role="status">
+          <p className="kicker">Step 3 of 4</p>
+          <h2>{job?.error ? "Generation stopped" : "Generating your video"}</h2>
+          {job && <Elapsed since={job.startedAt} until={job.finishedAt} />}
+          <ol className="stages">
+            <li className="done">Screens read</li>
+            <li className={job?.log.some((e) => e.kind === "accepted") ? "done" : "now"}>Writing the ad</li>
+            <li className={job?.log.some((e) => e.kind === "done" || e.kind === "info") ? "done" : job?.log.some((e) => e.kind === "accepted") ? "now" : ""}>Checking it against the rules</li>
+            {(plan?.hands === "photo" || job?.log.some((e) => e.kind === "info")) && <li className={job?.finishedAt ? "done" : job?.log.some((e) => e.kind === "info") ? "now" : ""}>Making realistic hands with Gemini{(() => { const m = [...(job?.log ?? [])].reverse().find((e) => /^Photo \d/.test(e.text)); return m ? ` · ${m.text.toLowerCase()}` : ""; })()}</li>}
+          </ol>
+          {job?.error && <><p className="error">{job.error}</p><button className="btn go" onClick={again}>Try again</button></>}
+        </div>}
+      </main>
+
+      <aside className="panel">
+        <p className="kicker">Step 4 of 4</p>
+        <h2>Review</h2>
+        {it && <p className="note">Iteration {it.n}{it.byAgent ? " by the agent" : ""} · generated in {secs(it.seconds)}</p>}
+        {it?.note && <p className="agent-note">{it.note}</p>}
+        {plan?.template === "everyday" && plan.hands === "photo" && !plan.photos.length && <p className="warn">Realistic hands are on, but no photos were made yet. Generate a new iteration to make them; until then the preview shows illustrated hands.</p>}
+        {!!job?.log.length && <details className="log-box" open={generating}><summary>Agent log ({job.log.length})</summary>
+          <ol className="log" aria-live="polite">{job.log.map((e, i) => <li key={i} className={e.kind}><b>{e.text}</b>{e.violations?.map((x, n) => <span key={n}>{x.message}</span>)}</li>)}</ol></details>}
+
+        <div className="actions">
+          <button className="action" disabled={working || !valid} onClick={() => renderAs("audit")}><span className="n">1</span><b>Design audit</b><span>Render the video and compare every key frame with your original files.</span></button>
+          <button className="action" disabled={working || !valid} onClick={() => renderAs("export")}><span className="n">2</span><b>Render and export</b><span>Get the MP4, then publish it. Only a version that passes the audit can leave.</span></button>
+        </div>
+
+        {latest && running(latest) && <Progress v={latest} />}
+        {v && !running(v) && (v.purpose === "export" && cleared(v) ? <Publish p={p} v={v} setProject={setProject} fail={fail} /> : <Audit p={p} v={v} onApprove={() => api<ProjectView>(`/api/projects/${p.id}/versions/${v.id}/approve`, { method: "POST" }).then(setProject).catch(fail)} />)}
+        {v && !running(v) && v.purpose !== "export" && cleared(v) && <button className="btn" onClick={() => renderAs("export")}>Export this version</button>}
+        {p.versions.length > 1 && <div className="tabs" aria-label="Versions">{p.versions.map((x) => <button key={x.id} aria-pressed={x.id === v?.id} onClick={() => setShown(x.id)}><i className={x.stage === "error" ? "fail" : x.report?.status ?? ""} />v{x.n}{x.simulate ? " test" : ""}</button>)}</div>}
+
+        <section className="block">
+          <h3>Ask for changes</h3>
+          <textarea maxLength={500} value={ask} disabled={working} placeholder={p.agentReady ? "Make the hook more direct, and end on the price" : "The agent needs an API key on the server."} onChange={(e) => setAsk(e.target.value)} />
+          <button className="btn black" disabled={working || !p.agentReady || !ask.trim()} onClick={again}>Generate a new iteration</button>
+          {p.iterations.length > 1 && <div className="iterations"><span className="note">Iterations</span>{p.iterations.map((x) => <button key={x.n} className="chip" title={x.request ?? x.kind} onClick={() => edit({ ...x.plan, template: p.template })}>{x.n}</button>)}</div>}
+        </section>
+
+        {valid && <details className="block"><summary>Edit manually</summary><fieldset disabled={working}><Scenes plan={plan} assets={p.assets} edit={edit} onSelect={seek} /></fieldset></details>}
+        {valid && <details className="block"><summary>Test the audit</summary>
+          <p className="note">Damage a copy of one screen on purpose, the way an AI model might, and see whether the design audit catches it.</p>
+          <div className="row nowrap"><select aria-label="Type of damage" value={sim} onChange={(e) => setSim(e.target.value)}><option value="price">Change a price</option><option value="button">Move a button</option><option value="colour">Change a button colour</option><option value="text">Garble some text</option></select>
+            <button className="btn" disabled={working} onClick={() => renderAs("audit", sim)}>Simulate</button></div>
+        </details>}
+        <button className="btn link" onClick={() => go(`/p/${p.id}/references`)}>Back to references</button>
+      </aside>
+    </div>
+  );
+}

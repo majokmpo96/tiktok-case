@@ -48,7 +48,7 @@ jobs:
       # The sizes the app can be hosted on. The Claude API is a stand-in, so no key is needed.
       - run: >
           docker run -d --name app --network host --cpus ${{ matrix.cpus }} --memory ${{ matrix.memory }} --memory-swap ${{ matrix.memory }} -e RENDER_CONCURRENCY=${{ matrix.tabs }}
-          -e PORT=10000 -e APP_PASSWORD=smoke -e DATA_DIR=/data -e ANTHROPIC_API_KEY=fake -e ANTHROPIC_BASE_URL=http://127.0.0.1:4999 app
+          -e PORT=10000 -e APP_PASSWORD=smoke -e DATA_DIR=/data -e ANTHROPIC_API_KEY=fake -e ANTHROPIC_BASE_URL=http://127.0.0.1:4999 -e GEMINI_API_KEY=fake -e GEMINI_BASE_URL=http://127.0.0.1:4998 app
       - run: npm run smoke
         env: { APP_URL: "http://127.0.0.1:10000", APP_PASSWORD: smoke }
       - if: always()

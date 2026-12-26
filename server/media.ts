@@ -78,8 +78,9 @@ const PRIVATE: [RegExp, string][] = [
 ];
 
 /** Files are named by content hash: write once, atomically, and never touch one a render may be reading. */
-async function once(rel: string, write: (tmp: string) => Promise<unknown>) {
+export async function once(rel: string, write: (tmp: string) => Promise<unknown>) {
   if (await stat(abs(rel)).catch(() => null)) return;
+  await mkdir(path.dirname(abs(rel)), { recursive: true });
   const ext = path.extname(rel), tmp = abs(rel.slice(0, -ext.length) + `.${process.pid}-${Date.now()}.tmp${ext}`);
   await write(tmp);
   await rename(tmp, abs(rel));
@@ -144,5 +145,5 @@ export async function ingest(tmp: string, name: string, mime: string): Promise<A
   for (const [re, what] of PRIVATE) if (re.test(text)) warnings.push(`The screen may show ${what}. Check it before publishing.`);
   const button = await suggestTap(still);
   const masterSha = await hashFile(abs(master));
-  return { id, name, kind, original, sha256, masterSha, accent: button?.colour ?? null, master, thumb, width, height, duration, words, suggestedTap: button && { x: button.x, y: button.y }, warnings };
+  return { id, name, kind, original, sha256, masterSha, accent: button?.colour ?? null, master, thumb, width, height, duration, bytes: buf.length, words, suggestedTap: button && { x: button.x, y: button.y }, warnings };
 }

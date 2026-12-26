@@ -5,7 +5,7 @@
  */
 import React from "react";
 import { Freeze, Img, OffthreadVideo } from "remotion";
-import { FPS, type Asset } from "../plan";
+import { FPS, type Asset, type TemplateId } from "../plan";
 import { BEZEL, RADIUS, baseRect, type Rect } from "../timeline";
 
 type Source = Asset & { url: string };
@@ -18,22 +18,25 @@ const Pixels: React.FC<{ a: Source; time: number; frozen?: boolean }> = ({ a, ti
 };
 
 export const LockedScreen: React.FC<{
-  a: Source; rect: Rect; time: number; frozen?: boolean;
-  /** 1 → 0 while this screen slides in over the previous one. */
-  slide?: number; previous?: { a: Source; time: number } | null;
-}> = ({ a, rect, time, frozen, slide = 0, previous }) => {
-  const k = rect.w / baseRect(a).w;
+  a: Source; rect: Rect; time: number; frozen?: boolean; layout?: TemplateId;
+  /** 1 → 0 while this screen slides in over the previous one, sideways or from below. */
+  slide?: number; axis?: "x" | "y"; previous?: { a: Source; time: number } | null;
+  /** Inside a photographed phone, which already has its own frame. */
+  bare?: boolean;
+}> = ({ a, rect, time, frozen, layout = "steps", slide = 0, axis = "x", previous, bare }) => {
+  const k = rect.w / baseRect(a, layout).w;
   const moving = slide > 0.002;
+  const move = (p: number) => (axis === "x" ? `translateX(${p}%)` : `translateY(${p}%)`);
   return (
     <>
-      <div style={{
+      {!bare && <div style={{
         position: "absolute", left: rect.x - BEZEL * k, top: rect.y - BEZEL * k,
         width: rect.w + 2 * BEZEL * k, height: rect.h + 2 * BEZEL * k,
         borderRadius: (RADIUS + BEZEL) * k, background: "#0B0B0D", boxShadow: "0 30px 70px rgba(0,0,0,.28)",
-      }} />
+      }} />}
       <div style={{ position: "absolute", left: rect.x, top: rect.y, width: rect.w, height: rect.h, borderRadius: RADIUS * k, overflow: "hidden", background: "#000" }}>
-        {moving && previous && <div style={{ position: "absolute", inset: 0, transform: `translateX(${(slide - 1) * 30}%)` }}><Pixels a={previous.a} time={previous.time} frozen /></div>}
-        <div style={{ position: "absolute", inset: 0, transform: moving ? `translateX(${slide * 100}%)` : undefined }}><Pixels a={a} time={time} frozen={frozen} /></div>
+        {moving && previous && <div style={{ position: "absolute", inset: 0, transform: move((slide - 1) * 30) }}><Pixels a={previous.a} time={previous.time} frozen /></div>}
+        <div style={{ position: "absolute", inset: 0, transform: moving ? move(slide * 100) : undefined }}><Pixels a={a} time={time} frozen={frozen} /></div>
       </div>
     </>
   );

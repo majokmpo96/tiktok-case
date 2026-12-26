@@ -6,6 +6,7 @@ import type { Asset, Plan } from "../src/plan";
 import { planSchema, totalSeconds } from "../src/plan";
 import { AgentFailed, runAgent, type Client, type LogEntry } from "./agent";
 import { Locked, catalogOf, compile, draftJsonSchema, unsourced, violations } from "./lock";
+import { findScreen } from "./photos";
 
 const words = (t: string, y: number) => t.split(" ").map((text, i) => ({ text, x: 0.1 + i * 0.12, y, w: 0.1, h: 0.02, conf: 95 }));
 const asset = (id: string, lines: string[], duration: number | null = null): Asset => ({
@@ -28,6 +29,9 @@ test("a clean draft compiles and keeps every protected value", () => {
   const p = compile(good(), base, c);
   assert.deepEqual(p.brand, base.brand); assert.equal(p.cta.color, base.cta.color); assert.equal(p.brief, base.brief);
   assert.deepEqual(p.steps[0].tap, { x: 0.5, y: 0.85 });
+  const photo = { file: "photos/abc.jpg", screen: { x: 300, y: 500, w: 480, h: 1000 } };
+  const q = compile(good(), { ...base, template: "everyday", skin: "deep", hands: "photo", photos: [photo] }, c);
+  assert.equal(q.template, "everyday"); assert.equal(q.skin, "deep"); assert.equal(q.hands, "photo"); assert.deepEqual(q.photos, [photo]);
   assert.ok(totalSeconds(p) >= 15 && totalSeconds(p) <= 20);
 });
 test("controls that don't exist are refused, at every level", () => {
@@ -71,6 +75,25 @@ test("timing stays between 15 and 20 seconds and inside recordings", () => {
     for (const s of p.steps) if (s.assetId === "a3") assert.ok(s.trimStart + s.duration <= 5);
   }
 });
+test("photo backdrops can only point at server-made photo files", () => {
+  for (const file of ["../state.json", "assets/x.png", "photos/../x.jpg", "https://x.com/a.jpg"])
+    assert.throws(() => planSchema.parse({ ...base, photos: [{ file, screen: { x: 0, y: 0, w: 400, h: 800 } }] }));
+});
+test("the green screen is found only when it is a clean, upright rectangle", () => {
+  const frame = (paint: (x: number, y: number) => boolean) => {
+    const px = Buffer.alloc(1080 * 1920 * 3, 90);
+    for (let y = 0; y < 1920; y++) for (let x = 0; x < 1080; x++) if (paint(x, y)) { const i = (y * 1080 + x) * 3; px[i] = 0; px[i + 1] = 255; px[i + 2] = 0; }
+    return px;
+  };
+  const ok = findScreen(frame((x, y) => x >= 300 && x < 780 && y >= 500 && y < 1500), 1080, 1920);
+  assert.deepEqual(ok && { x: ok.x, y: ok.y, w: ok.w, h: ok.h }, { x: 300, y: 500, w: 480, h: 1000 });
+  // Tilted phone: a parallelogram fills too little of its box.
+  assert.equal(findScreen(frame((x, y) => y >= 500 && y < 1500 && x >= 200 + (y - 500) * 0.3 && x < 680 + (y - 500) * 0.3), 1080, 1920), null);
+  // A thumb across the screen.
+  assert.equal(findScreen(frame((x, y) => x >= 300 && x < 780 && y >= 500 && y < 1500 && !(y > 900 && y < 1200 && x > 380)), 1080, 1920), null);
+  // Too small.
+  assert.equal(findScreen(frame((x, y) => x >= 500 && x < 700 && y >= 800 && y < 1100), 1080, 1920), null);
+});
 test("the plan itself refuses unknown fields", () => {
   assert.equal(planSchema.safeParse({ ...base, filter: "blur" }).success, false);
   assert.equal(planSchema.safeParse({ ...base, steps: [{ ...base.steps[0], stretch: 1.2 }] }).success, false);
@@ -109,6 +132,12 @@ test("app UI is drawn in one file, and the agent can't reach files, uploads or t
   assert.doesNotMatch(ad, /<(Img|OffthreadVideo|Video|img|video|canvas|IFrame)\b|filter:|mixBlendMode|scaleX/);
   const locked = readFileSync("src/video/LockedScreen.tsx", "utf8");
   assert.doesNotMatch(locked, /filter:|mixBlendMode|scale[XY]?\(|opacity|objectFit: "(fill|cover)"/);
+  // Hands and photo backdrops never touch an uploaded screen: they get no asset, URL or source.
+  for (const f of ["src/video/Hand.tsx", "src/video/Photo.tsx"]) {
+    const src = readFileSync(f, "utf8");
+    assert.doesNotMatch(src, /\bassets?\b|\.url\b|master|OffthreadVideo|<(img|video|canvas)\b|filter:|mixBlendMode/, f);
+  }
+  assert.match(readFileSync("src/video/Photo.tsx", "utf8"), /files \+ photo\.file/);
   const imports = [...readFileSync("server/agent.ts", "utf8").matchAll(/(?:from|import|require)\s*\(?\s*"([^"]+)"/g)].map((m) => m[1]).sort();
   assert.deepEqual(imports, ["../src/plan", "./lock", "@anthropic-ai/sdk"]);
 });

@@ -1,9 +1,33 @@
 import type { LogEntry } from "../server/agent";
+import type { Guidelines } from "../server/guidelines";
+import type { Metrics } from "../server/metrics";
 import type { Report } from "../server/qa";
-import type { Asset, Plan } from "./plan";
+import type { Asset, Plan, TemplateId } from "./plan";
+
+/** A render of one iteration, checked by the design audit. */
 export type Version = {
-  id: string; n: number; createdAt: string; plan: Plan; simulate: string | null; damaged?: string;
+  id: string; n: number; iteration: number; createdAt: string; plan: Plan; purpose: "audit" | "export" | "simulation";
+  simulate: string | null; damaged?: string;
   stage: "queued" | "rendering" | "checking" | "done" | "error"; progress: number;
-  report?: Report; file?: string; error?: string; approved: boolean;
+  startedAt?: string; seconds?: number; report?: Report; file?: string; error?: string; approved: boolean; exportedAt?: string;
 };
-export type State = { assets: Record<string, Asset>; plan: Plan | null; versions: Version[]; agent?: { running: boolean; log: LogEntry[] }; agentReady?: boolean };
+/** One step on the way to the final video: a generation, a change request or manual edits. */
+export type Iteration = { n: number; at: string; kind: "generated" | "changes" | "edit"; request?: string; plan: Plan; seconds: number; byAgent: boolean; note?: string };
+export type Job = { kind: "generate"; startedAt: string; finishedAt?: string; log: LogEntry[]; error?: string };
+export type Publication = { versionId: string; platform: "TikTok" | "Instagram Reels" | "YouTube Shorts" | "Other"; url: string | null; publishedAt: string; via: "tiktok-business" | "manual" };
+
+export type Project = {
+  id: string; name: string; template: TemplateId; createdAt: string; updatedAt: string;
+  assets: Record<string, Asset>; guidelines: Guidelines | null; plan: Plan | null;
+  iterations: Iteration[]; versions: Version[]; job: Job | null; publication: Publication | null;
+};
+export type Integration = { connected: boolean; account: string | null; connectedAt: string | null; lastImport: string | null };
+export type ProjectView = Project & { metrics: Metrics | null; agentReady: boolean; photosReady: boolean; integration: Integration };
+
+export type Status = "draft" | "generated" | "audited" | "exported" | "published";
+export type Summary = {
+  id: string; name: string; template: TemplateId; createdAt: string; updatedAt: string; thumb: string | null; status: Status;
+  videoSeconds: number | null; generateSeconds: number; renderSeconds: number; iterations: number; renders: number;
+  publication: Publication | null; metrics: Metrics | null;
+};
+export type Home = { projects: Summary[]; integration: Integration; agentReady: boolean; photosReady: boolean; sample: { assets: Record<string, Asset & { url: string }>; plans: Record<TemplateId, Plan> } | null };
