@@ -10,7 +10,7 @@ import { api, go, json } from "./api";
 export function Templates({ home, fail, reload }: { home: Home | null; fail: (e: unknown) => void; reload: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   // The story preview's Gemini photos are made once on the server; check back until they are ready.
-  const waiting = !!home?.photosReady && !!home.sample && !home.sample.plans.everyday.photos.length;
+  const waiting = !!home?.photosReady && !home.photosError && !!home.sample && !home.sample.plans.everyday.photos.length;
   useEffect(() => { if (!waiting) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [waiting, reload]);
   const start = async (template: TemplateId, sample: boolean) => {
     setBusy(template + sample);
@@ -26,7 +26,7 @@ export function Templates({ home, fail, reload }: { home: Home | null; fail: (e:
           const noPhotos = t.id === "everyday" && plan && !plan.photos.length;
           return (
             <article className="template" key={t.id}>
-              <div className="preview">{noPhotos ? <div className="loading center">{home?.photosReady ? "Making a realistic preview with Gemini… about a minute" : "This format needs a Gemini API key on the server (GEMINI_API_KEY)."}</div> : plan && home?.sample ? <Player component={Ad} inputProps={{ plan, assets: home.sample.assets }} durationInFrames={totalFrames(plan)} fps={FPS} compositionWidth={W} compositionHeight={H}
+              <div className="preview">{noPhotos ? <div className="loading center">{home?.photosError ? `Gemini couldn't make the preview: ${home.photosError}` : home?.photosReady ? "Making a realistic preview with Gemini… about a minute" : "This format needs a Gemini API key on the server (GEMINI_API_KEY)."}</div> : plan && home?.sample ? <Player component={Ad} inputProps={{ plan, assets: home.sample.assets }} durationInFrames={totalFrames(plan)} fps={FPS} compositionWidth={W} compositionHeight={H}
                 style={{ width: "100%", height: "100%" }} controls loop autoPlay initiallyMuted acknowledgeRemotionLicense /> : <div className="loading">Loading preview…</div>}</div>
               <div className="info">
                 <h3>{t.name}</h3><p className="tagline">{t.tagline}</p><p>{t.description}</p>

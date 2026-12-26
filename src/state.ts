@@ -30,4 +30,4 @@ export type Summary = {
   videoSeconds: number | null; generateSeconds: number; renderSeconds: number; iterations: number; renders: number;
   publication: Publication | null; metrics: Metrics | null;
 };
-export type Home = { projects: Summary[]; integration: Integration; agentReady: boolean; photosReady: boolean; sample: { assets: Record<string, Asset & { url: string }>; plans: Record<TemplateId, Plan> } | null };
+export type Home = { projects: Summary[]; integration: Integration; agentReady: boolean; photosReady: boolean; photosError: string | null; sample: { assets: Record<string, Asset & { url: string }>; plans: Record<TemplateId, Plan> } | null };

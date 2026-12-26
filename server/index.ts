@@ -82,12 +82,16 @@ const guideUpload = multer({ dest: path.join(tmpdir(), "ui-uploads"), limits: { 
 let sample: Asset[] | null = null;
 const loadSample = async () => (sample ??= await Promise.all(SAMPLE_FILES.map(([f, m]) => ingest(path.resolve("demo/screens", f), f, m))));
 // With a Gemini key, the story template's preview uses real-looking photos. Made once; kept on disk.
-let samplePhotos: Pick<Plan, "photos" | "story"> | null = null, sampleStarted = false;
+let samplePhotos: Pick<Plan, "photos" | "story"> | null = null, sampleStarted = 0, sampleError: string | null = null;
 const startSamplePhotos = (list: Asset[]) => {
-  if (sampleStarted || !geminiKey()) return;
-  sampleStarted = true;
+  // One attempt at a time, and after a failure wait 10 minutes, so a bad key never loops on the API.
+  if (samplePhotos || !geminiKey() || Date.now() - sampleStarted < (sampleError ? 600_000 : Infinity)) return;
+  sampleStarted = Date.now(); sampleError = null;
   const plan = { ...samplePlan(list, "everyday"), hands: "photo" as const };
-  photosFor(plan, () => {}, SAMPLE_STORY).then((x) => { samplePhotos = x; }).catch((e) => { console.error("Sample photos:", e instanceof Error ? e.message : e); sampleStarted = false; });
+  console.log("Making the story preview's photos with Gemini…");
+  photosFor(plan, (n, of) => console.log(`Preview photo ${n} of ${of} ready`), SAMPLE_STORY)
+    .then((x) => { samplePhotos = x; console.log("Story preview ready."); })
+    .catch((e) => { sampleError = e instanceof PhotoFailed ? e.message : "The photos failed."; console.error("Story preview photos:", e instanceof Error ? e.message : e); });
 };
 const samplePlans = (list: Asset[]) => Object.fromEntries(TEMPLATE_IDS.map((t) => {
   const plan = samplePlan(list, t);
@@ -148,7 +152,7 @@ app.get("/api/home", async (_q, r) => {
   const list = await loadSample().catch(() => null);
   if (list) startSamplePhotos(list);
   const home: Home = {
-    projects: [...db.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(summary), integration: db.integration, agentReady: !!process.env.ANTHROPIC_API_KEY, photosReady: !!geminiKey(),
+    projects: [...db.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(summary), integration: db.integration, agentReady: !!process.env.ANTHROPIC_API_KEY, photosReady: !!geminiKey(), photosError: sampleError,
     sample: list && { assets: Object.fromEntries(list.map((a) => [a.id, withUrl(a)])), plans: samplePlans(list) },
   };
   r.json(home);
