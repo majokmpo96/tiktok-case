@@ -20,9 +20,13 @@ export type Project = {
   id: string; name: string; template: TemplateId; createdAt: string; updatedAt: string;
   assets: Record<string, Asset>; guidelines: Guidelines | null; plan: Plan | null;
   iterations: Iteration[]; versions: Version[]; job: Job | null; publication: Publication | null;
+  /** The main prompt and length, asked right after the template. */
+  brief?: string; seconds?: number;
+  /** Colours read from the screens and brand guidelines: the only colours the video may use. */
+  palette?: string[];
 };
 export type Integration = { connected: boolean; account: string | null; connectedAt: string | null; lastImport: string | null };
-export type ProjectView = Project & { metrics: Metrics | null; agentReady: boolean; photosReady: boolean; integration: Integration };
+export type ProjectView = Project & { metrics: Metrics | null; agentReady: boolean; photosReady: boolean; integration: Integration; stock: string[] };
 
 export type Status = "draft" | "generated" | "audited" | "exported" | "published";
 export type Summary = {
@@ -30,4 +34,4 @@ export type Summary = {
   videoSeconds: number | null; generateSeconds: number; renderSeconds: number; iterations: number; renders: number;
   publication: Publication | null; metrics: Metrics | null;
 };
-export type Home = { projects: Summary[]; integration: Integration; agentReady: boolean; photosReady: boolean; photosError: string | null; sample: { assets: Record<string, Asset & { url: string }>; plans: Record<TemplateId, Plan> } | null };
+export type Home = { projects: Summary[]; integration: Integration; agentReady: boolean; photosReady: boolean; previews: TemplateId[]; stock: string[]; sample: { assets: Record<string, Asset & { url: string }>; plans: Record<TemplateId, Plan> } | null };

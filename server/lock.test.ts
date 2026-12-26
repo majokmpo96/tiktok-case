@@ -101,7 +101,7 @@ test("the plan itself refuses unknown fields", () => {
 test("the tool schema has no field for UI, colour, price or timing", () => {
   const keys = new Set<string>(); const walk = (o: any) => { if (o && typeof o === "object") { if (o.properties) Object.keys(o.properties).forEach((k) => keys.add(k)); Object.values(o).forEach(walk); } };
   walk(draftJsonSchema(c));
-  assert.deepEqual([...keys].sort(), ["button", "caption", "cta", "effect", "hook", "motion", "pace", "reward", "screen", "steps", "subtext", "tap", "text"]);
+  assert.deepEqual([...keys].sort(), ["app_name", "button", "caption", "cta", "effect", "hook", "motion", "pace", "reward", "screen", "steps", "subtext", "tap", "text"]);
 });
 
 const scripted = (turns: ({ tool: unknown; name?: string } | { say: string } | { stop: string; tool?: unknown })[]): Client & { calls: any[] } => {
@@ -138,6 +138,19 @@ test("app UI is drawn in one file, and the agent can't reach files, uploads or t
     assert.doesNotMatch(src, /\bassets?\b|\.url\b|master|OffthreadVideo|<(img|video|canvas)\b|filter:|mixBlendMode/, f);
   }
   assert.match(readFileSync("src/video/Photo.tsx", "utf8"), /files \+ photo\.file/);
+  // The story clips and stock backdrops may play a video, but only a server-made file, never an uploaded screen.
+  const story = readFileSync("src/video/Story.tsx", "utf8");
+  assert.doesNotMatch(story, /\bassets?\b|\.url\b|master|<(img|video|canvas)\b|filter:|mixBlendMode/);
+  assert.deepEqual([...story.matchAll(/src=\{([^}]+)\}/g)].map((m) => m[1]), ["files + file", "files + file", "files + file"]);
   const imports = [...readFileSync("server/agent.ts", "utf8").matchAll(/(?:from|import|require)\s*\(?\s*"([^"]+)"/g)].map((m) => m[1]).sort();
   assert.deepEqual(imports, ["../src/plan", "./lock", "@anthropic-ai/sdk"]);
+});
+
+test("the app name must come from the brief or the screens, and timing lands on the chosen length", () => {
+  const named = { ...base, brand: { ...base.brand, name: "Your app" } };
+  const ok = { ...good(), app_name: "" };
+  assert.ok(violations({ ...ok, app_name: "Zappify" }, c).some((v) => v.where === "app_name"));
+  for (const seconds of [15, 18, 20]) assert.ok(Math.abs(totalSeconds(compile(ok, { ...named, seconds }, c)) - seconds) < 0.15, `${seconds}s`);
+  assert.equal(compile({ ...ok, app_name: "Resale" }, named, c).brand.name, "Resale");
+  assert.equal(compile({ ...ok, app_name: "Resale" }, base, c).brand.name, "Reloop");
 });

@@ -51,3 +51,12 @@ The prompt (`server/agent.ts`) talks about advertising only. Fidelity holds what
 - Text and button detection can miss icons without labels. The person can place any tap by hand.
 - One shared project, no user accounts. No audio.
 - Remotion needs a paid licence for larger companies: https://remotion.dev/license
+
+## Preview media (Gemini and Veo)
+
+The template previews and the story sample use media made once with Gemini (photos) and Veo (clips), then committed, so pages play them at once and nothing calls Gemini on page load.
+
+1. Add `GEMINI_API_KEY` under **Settings → Secrets and variables → Actions**. Veo needs billing turned on for the key.
+2. Open **Actions → Make preview media → Run workflow**. It makes what's missing in `demo/media`, redraws the sample app's screens with the product photos, renders `public/previews`, and commits them. Tick *force* to make everything again.
+
+In real projects, the story format films its two opening scenes with Veo (2 to 4 minutes) and falls back to Gemini photos if Veo fails. Set `STORY_VIDEO=0` on the server to use photos only.

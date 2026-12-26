@@ -4,7 +4,9 @@
  * code finds the green screen and the locked layer puts the real UI there. A photo whose green screen can't be
  * found as a clean, upright rectangle is thrown away, so a tilted or covered phone never reaches a video.
  */
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { promisify } from "node:util";
 import { readFile, writeFile } from "node:fs/promises";
 import sharp from "sharp";
 import { H, W, type Plan, type Skin } from "../src/plan";
@@ -36,22 +38,25 @@ export function prompt(skin: Skin, setting: string, caption: string) {
   ].filter(Boolean).join(" ");
 }
 
-async function callGemini(text: string, signal: AbortSignal): Promise<Buffer> {
+/** Any 400/401/403/429/other answer from Google, in words a person can act on. */
+async function refusal(r: Response, what: string): Promise<never> {
+  const body = await r.text().catch(() => "");
+  if (/API key|PERMISSION|UNAUTHENTICATED/i.test(body)) throw new PhotoFailed("The Gemini API key was rejected. Check GEMINI_API_KEY.");
+  if (r.status === 429) throw new PhotoFailed(`The ${what} rate limit or quota was reached.`);
+  if (/billing|paid|FAILED_PRECONDITION/i.test(body)) throw new PhotoFailed(`${what} needs billing turned on for this Google AI key.`);
+  throw new PhotoFailed(`${what} refused the request (${r.status}).`);
+}
+
+export async function callGemini(text: string, signal: AbortSignal, aspectRatio = "9:16"): Promise<Buffer> {
   let last = "";
   for (const model of MODELS) {
     const r = await fetch(`${ENDPOINT}/v1beta/models/${model}:generateContent`, {
       method: "POST", signal,
       headers: { "content-type": "application/json", "x-goog-api-key": geminiKey() },
-      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text }] }], generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: "9:16" } } }),
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text }] }], generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio } } }),
     });
     if (r.status === 404) { last = `Model ${model} isn't available`; continue; }
-    if (r.status === 400 || r.status === 401 || r.status === 403) {
-      const body = await r.text();
-      if (/API key|PERMISSION|UNAUTHENTICATED/i.test(body)) throw new PhotoFailed("The Gemini API key was rejected. Check GEMINI_API_KEY.");
-      throw new PhotoFailed("Gemini refused the request.");
-    }
-    if (r.status === 429) throw new PhotoFailed("The Gemini rate limit or quota was reached.");
-    if (!r.ok) throw new PhotoFailed(`Gemini answered ${r.status}.`);
+    if (!r.ok) await refusal(r, "Gemini");
     const body: any = await r.json();
     const part = body.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data);
     if (!part) throw new PhotoFailed("Gemini returned no image.");
@@ -87,7 +92,72 @@ function despill(px: Buffer, w: number, h: number, box: { x: number; y: number; 
     }
 }
 
+/* ---------- Veo: short video clips for the story's opening. Never of the app, never with faces. ---------- */
+
+const VEO = process.env.VEO_MODEL ? [process.env.VEO_MODEL] : ["veo-3.1-fast-generate-preview", "veo-3.1-generate-preview", "veo-3.0-fast-generate-001", "veo-3.0-generate-001"];
+/** STORY_VIDEO=0 turns the clips off; the story then uses still photos. */
+export const veoOn = () => process.env.STORY_VIDEO !== "0";
+const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((ok, no) => {
+  const t = setTimeout(ok, ms); signal.addEventListener("abort", () => { clearTimeout(t); no(Object.assign(new Error("aborted"), { name: "AbortError" })); }, { once: true });
+});
+
+export async function callVeo(text: string, signal: AbortSignal): Promise<Buffer> {
+  const headers = { "content-type": "application/json", "x-goog-api-key": geminiKey() };
+  let last = "";
+  for (const model of VEO) {
+    // Four seconds is plenty for a beat of the hook; if a model doesn't take that setting, ask for its default.
+    let op: any = null;
+    for (const parameters of [{ aspectRatio: "9:16", durationSeconds: 4, negativePrompt: NEGATIVE }, { aspectRatio: "9:16", negativePrompt: NEGATIVE }]) {
+      const r = await fetch(`${ENDPOINT}/v1beta/models/${model}:predictLongRunning`, { method: "POST", signal, headers, body: JSON.stringify({ instances: [{ prompt: text }], parameters }) });
+      if (r.status === 404) { last = `Model ${model} isn't available`; break; }
+      if (r.status === 400 && parameters.durationSeconds) { const b = await r.clone().text(); if (/duration/i.test(b)) continue; }
+      if (!r.ok) await refusal(r, "Veo");
+      op = await r.json(); break;
+    }
+    if (!op) continue;
+    if (!op.name && !op.done) throw new PhotoFailed("Veo didn't start the clip.");
+    for (let polls = 0; !op.done; polls++) {
+      if (polls > 45) throw new PhotoFailed("Veo took too long.");
+      await sleep(8000, signal);
+      const r = await fetch(`${ENDPOINT}/v1beta/${op.name}`, { signal, headers });
+      if (!r.ok) await refusal(r, "Veo");
+      op = await r.json();
+    }
+    if (op.error) throw new PhotoFailed(`Veo couldn't make the clip: ${op.error.message ?? "unknown error"}`);
+    const res = op.response?.generateVideoResponse;
+    const uri = res?.generatedSamples?.[0]?.video?.uri;
+    if (!uri) throw new PhotoFailed(res?.raiMediaFilteredReasons?.length ? "Veo filtered the clip out." : "Veo returned no clip.");
+    const v = await fetch(uri, { signal, headers: { "x-goog-api-key": geminiKey() } });
+    if (!v.ok) await refusal(v, "Veo");
+    return Buffer.from(await v.arrayBuffer());
+  }
+  throw new PhotoFailed(`${last}. Set VEO_MODEL to a video model your key can use.`);
+}
+const NEGATIVE = "faces, recognisable people, text, captions, subtitles, logos, brand names, phone screens, watermarks";
+
+/** A clip, cut to four seconds of 1080 × 1920 with no sound, so every story clip plays the same way. */
+async function makeClip(text: string, signal: AbortSignal): Promise<{ file: string }> {
+  const id = createHash("sha256").update(VEO[0] + text).digest("hex").slice(0, 20);
+  const file = `photos/${id}.mp4`;
+  try { await readFile(abs(file)); return { file }; } catch { /* not made yet */ }
+  const raw = await callVeo(text, signal);
+  const src = abs(`photos/${id}.veo.mp4`);
+  await writeFile(src, raw);
+  await once(file, (tmp) => promisify(execFile)("ffmpeg", ["-y", "-loglevel", "error", "-i", src, "-t", "4", "-an",
+    "-vf", `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=30,format=yuv420p`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-movflags", "+faststart", "-f", "mp4", tmp]));
+  return { file };
+}
+
 export type ScenePhoto = Plan["photos"][number];
+
+/** A clip of the problem the app solves: no phone, no faces. */
+export function clipPrompt(scene: string) {
+  return [
+    `Vertical 9:16 handheld smartphone video, candid point of view, realistic: ${scene}.`,
+    "Show hands, arms or the space, never a face or a recognisable person. No phone screen, no text, no logos.",
+    "Natural light, real textures, gentle handheld camera movement, like a creator's TikTok clip. No music, no speech.",
+  ].join(" ");
+}
 
 /** A photo of the problem the app solves: no phone, no faces. */
 export function storyPrompt(scene: string) {
@@ -105,6 +175,15 @@ export const storyScenes = (plan: Plan) => [
 ];
 
 async function makeStory(scene: string, signal: AbortSignal): Promise<{ file: string }> {
+  if (veoOn()) {
+    try { return await makeClip(clipPrompt(scene), signal); }
+    catch (e) {
+      // A rejected key fails the photos too, so say it once; anything else falls back to a still photo.
+      if (e instanceof PhotoFailed && /rejected/.test(e.message)) throw e;
+      if ((e as Error).name === "AbortError") throw e;
+      console.error("Story clip, using a photo instead:", e instanceof Error ? e.message : e);
+    }
+  }
   const text = storyPrompt(scene);
   const id = createHash("sha256").update(MODELS[0] + text).digest("hex").slice(0, 20);
   const file = `photos/${id}.jpg`;
@@ -137,7 +216,8 @@ export async function makePhoto(skin: Skin, setting: string, caption: string, si
 
 /** The story's opening photos, then a phone photo for each step and one for the reward, made side by side. */
 export async function photosFor(plan: Plan, onDone: (n: number, of: number) => void, scenes = storyScenes(plan)): Promise<{ photos: ScenePhoto[]; story: { file: string }[] }> {
-  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 180_000);
+  // Veo clips take one to three minutes each; they are made side by side with the photos.
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), veoOn() ? 420_000 : 180_000);
   const jobs = [...plan.steps.map((s) => s.caption), plan.reward.text];
   const of = jobs.length + scenes.length;
   let done = 0;

@@ -86,7 +86,7 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
   const v = p.versions.find((x) => x.id === shown) ?? latest;
   const it = p.iterations.at(-1);
   const valid = plan && planSchema.safeParse(plan).success && plan.steps.length > 0 && plan.steps.every((s) => p.assets[s.assetId]);
-  const inputProps = useMemo(() => ({ plan: plan!, assets: Object.fromEntries(Object.values(p.assets).map((a) => [a.id, { ...a, url: file(a.master) }])) }), [plan, p.assets]);
+  const inputProps = useMemo(() => ({ plan: plan!, assets: Object.fromEntries(Object.values(p.assets).map((a) => [a.id, { ...a, url: file(a.master) }])), stock: p.stock }), [plan, p.assets, p.stock]);
   const seek = (key: string) => {
     if (!valid) return;
     const s = scenes(plan).find((x) => (x.type === "step" ? x.step.id : x.type) === key);
@@ -111,7 +111,7 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
             <li className="done">Screens read</li>
             <li className={job?.log.some((e) => e.kind === "accepted") ? "done" : "now"}>Writing the ad</li>
             <li className={job?.log.some((e) => e.kind === "done" || e.kind === "info") ? "done" : job?.log.some((e) => e.kind === "accepted") ? "now" : ""}>Checking it against the rules</li>
-            {(plan?.hands === "photo" || job?.log.some((e) => e.kind === "info")) && <li className={job?.finishedAt ? "done" : job?.log.some((e) => e.kind === "info") ? "now" : ""}>Making realistic hands with Gemini{(() => { const m = [...(job?.log ?? [])].reverse().find((e) => /^Photo \d/.test(e.text)); return m ? ` · ${m.text.toLowerCase()}` : ""; })()}</li>}
+            {(plan?.hands === "photo" || job?.log.some((e) => e.kind === "info")) && <li className={job?.finishedAt ? "done" : job?.log.some((e) => e.kind === "info") ? "now" : ""}>Filming scenes with Veo and making photos with Gemini{(() => { const m = [...(job?.log ?? [])].reverse().find((e) => /^Photo \d/.test(e.text)); return m ? ` · ${m.text.toLowerCase()}` : ""; })()}</li>}
           </ol>
           {job?.error && <><p className="error">{job.error}</p><button className="btn go" onClick={again}>Try again</button></>}
         </div>}

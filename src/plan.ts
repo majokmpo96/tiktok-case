@@ -27,8 +27,8 @@ export const planSchema = z.strictObject({
     file: z.string().regex(/^photos\/[\w-]+\.jpg$/),
     screen: z.strictObject({ x: z.number().int().min(0).max(W), y: z.number().int().min(0).max(H), w: z.number().int().min(200).max(W), h: z.number().int().min(300).max(H) }),
   })).max(6).default([]),
-  /** Everyday template: photos of the problem (no phone, no faces) that open the story, made on the server. */
-  story: z.array(z.strictObject({ file: z.string().regex(/^photos\/[\w-]+\.jpg$/) })).max(2).default([]),
+  /** Everyday template: clips or photos of the problem (no phone, no faces) that open the story, made on the server. */
+  story: z.array(z.strictObject({ file: z.string().regex(/^photos\/[\w-]+\.(jpg|mp4)$/) })).max(2).default([]),
   brand: z.strictObject({ name: z.string().max(30), primary: hex, ink: hex, stage: hex }),
   hook: z.strictObject({ text: z.string().max(80), duration: z.number().min(2).max(5) }),
   steps: z
@@ -60,6 +60,8 @@ export const planSchema = z.strictObject({
     duration: z.number().min(2).max(5),
   }),
   brief: z.string().max(2000).default(""),
+  /** The length the person chose; code fits the timing to it. */
+  seconds: z.number().int().min(15).max(20).default(18),
 });
 export type Plan = z.infer<typeof planSchema>;
 export type Step = Plan["steps"][number];

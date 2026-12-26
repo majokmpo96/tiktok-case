@@ -10,14 +10,19 @@ import {
   HOOK_PANEL, PANEL, anim, hookProgress, hookRect, photoOf, rewardRect, scenes, stepBeats, stepRect, type Scene,
 } from "../timeline";
 import { HandBack, Thumb } from "./Hand";
-import { PhotoBackdrop, StoryPhoto, TapRing } from "./Photo";
+import { PhotoBackdrop, TapRing } from "./Photo";
+import { Backdrop, StoryShot } from "./Story";
 import { LockedScreen } from "./LockedScreen";
 
 export type AdProps = {
   plan: Plan; assets: Record<string, Asset & { url: string }>;
   /** Where data files are served, for photo backdrops. */
   files?: string;
+  /** Stock backdrops this server has (demo/media), such as "bg-steps.jpg". */
+  stock?: string[];
 };
+/** The format's stock backdrop, if this server has one. */
+const stockBg = (p: AdProps) => { const f = `bg-${p.plan.template ?? "steps"}.jpg`; return p.stock?.includes(f) ? `stock/${f}` : null; };
 const FONT = "'Bricolage Grotesque Variable', sans-serif";
 const SANS = "'TikTok Sans Variable', Arial, sans-serif";
 
@@ -215,6 +220,8 @@ const Cta: React.FC<{ p: AdProps }> = ({ p }) => {
 
 // Still on purpose: a moving backdrop makes the encoder spend detail on it and soften the UI.
 const DarkStage: React.FC<{ p: AdProps }> = ({ p }) => {
+  const bg = stockBg(p);
+  if (bg) return <AbsoluteFill style={{ background: "#0C0C0E" }}><Backdrop files={p.files ?? "/files/"} file={bg} dim={0.55} /></AbsoluteFill>;
   const glow = (x: number, y: number, r: number, c: string, o: string) => <div style={{ position: "absolute", left: x - r, top: y - r, width: 2 * r, height: 2 * r, borderRadius: 9999, background: `radial-gradient(circle, ${c}${o} 0%, ${c}00 70%)` }} />;
   return <AbsoluteFill style={{ background: "#0C0C0E" }}>
     {glow(540, 260, 760, p.plan.brand.primary, "55")}
@@ -327,7 +334,7 @@ const LifeHook: React.FC<{ s: Scene & { type: "hook" }; p: AdProps }> = ({ s, p 
     // The problem, in real-looking scenes, cut fast like a creator's story.
     const part = Math.ceil(s.frames / story.length), i = Math.min(story.length - 1, Math.floor(t / part));
     return <>
-      <StoryPhoto file={(p.files ?? "/files/") + story[i].file} t={t - i * part} frames={part} />
+      <StoryShot key={i} files={p.files ?? "/files/"} file={story[i].file} t={t - i * part} frames={part} />
       <div style={{ position: "absolute", left: 84, right: 84, top: 330, color: "#FFFFFF", textShadow: "0 3px 22px rgba(0,0,0,.55)" }}>
         <Words text={p.plan.hook.text} size={fit(p.plan.hook.text, 130, 88)} t={t} center />
       </div>
@@ -403,6 +410,7 @@ export const Ad: React.FC<AdProps> = (p) => {
   return (
     <AbsoluteFill style={{ background: p.plan.brand.stage, overflow: "hidden" }}>
       {tpl === "in-use" && <DarkStage p={p} />}
+      {tpl === "steps" && stockBg(p) && <Backdrop files={p.files ?? "/files/"} file={stockBg(p)!} dim={0.2} />}
       {scenes(p.plan).map((s, i) => <Sequence key={i} from={s.from} durationInFrames={s.frames}>{scene(s)}</Sequence>)}
       {tpl === "in-use" && <SpeedOverlay p={p} />}
     </AbsoluteFill>

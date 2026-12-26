@@ -1,6 +1,6 @@
 /** Regenerates the fictional "Reloop" screens and the sample screen recording. */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,6 +9,13 @@ const dir = path.resolve("demo/screens");
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 });
 await page.goto("file://" + path.resolve("demo/screens.html"));
+// Product photos made with Gemini by the "Make preview media" workflow, when present, replace the drawn jacket.
+const shots = [1, 2, 3].map((n) => path.resolve(`demo/media/jacket-${n}.jpg`)).filter((f) => existsSync(f)).map((f) => "data:image/jpeg;base64," + readFileSync(f).toString("base64"));
+if (shots.length) await page.evaluate((js: string[]) => {
+  const photo = (el: HTMLElement, src: string) => Object.assign(el.style, { backgroundImage: `url(${src})`, backgroundSize: "cover", backgroundPosition: "center" });
+  document.querySelectorAll<HTMLElement>(".pic").forEach((el) => { el.querySelector("svg")?.remove(); photo(el, js[0]); });
+  document.querySelectorAll<HTMLElement>(".thumbs i").forEach((el, i) => photo(el, js[i % js.length]));
+}, shots);
 for (const id of ["photo", "price", "sold"]) {
   await page.evaluate((i: string) => (window as any).show(i), id);
   await page.screenshot({ path: `${dir}/${id}.png` });

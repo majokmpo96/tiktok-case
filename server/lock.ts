@@ -46,6 +46,8 @@ export const draftSchema = z.strictObject({
   })).min(1).max(4),
   reward: z.strictObject({ text: line(LIMIT.reward), subtext: z.string().trim().max(LIMIT.subtext), effect: z.enum(["confetti", "burst", "none"]), screen: z.string().nullable() }),
   cta: z.strictObject({ text: line(LIMIT.cta), button: line(LIMIT.button) }),
+  /** The app's name as it appears on its screens or in the brief; used only when the person hasn't set one. */
+  app_name: z.string().trim().max(30).default(""),
 });
 export type Draft = z.infer<typeof draftSchema>;
 
@@ -63,6 +65,7 @@ export function draftJsonSchema(c: Catalog) {
     }) },
     reward: obj({ text: str(`Up to ${LIMIT.reward} characters`), subtext: str(`Up to ${LIMIT.subtext} characters, or empty`), effect: { type: "string", enum: ["confetti", "burst", "none"] }, screen: { anyOf: [{ type: "string", enum: screens }, { type: "null" }], description: "Screen that shows the payoff, or null to hold the last step" } }),
     cta: obj({ text: str(`Closing line, up to ${LIMIT.cta} characters`), button: str(`Up to ${LIMIT.button} characters`) }),
+    app_name: str("The app's name exactly as written on its screens or in the brief, up to 30 characters, or empty if it doesn't appear"),
   });
 }
 
@@ -95,6 +98,7 @@ export function violations(input: unknown, c: Catalog): Violation[] {
     if (s.tap !== null && !screen.elements.some((e) => e.id === s.tap)) out.push({ rule: "real-elements-only", where: `${where}.tap`, message: `“${s.tap}” isn't an element on ${s.screen}.` });
     copy.push([`${where}.caption`, s.caption, screen]);
   });
+  if (d.app_name && !plain(c.sources).includes(plain(d.app_name))) out.push({ rule: "no-invented-claims", where: "app_name", message: `“${d.app_name}” appears in neither the brief nor the screens.` });
   if (d.reward.screen !== null && !find(d.reward.screen)) out.push({ rule: "real-screens-only", where: "reward.screen", message: `“${d.reward.screen}” isn't an uploaded screen.` });
   for (const [where, text, screen] of copy) {
     if (/[\p{Cc}\p{Cf}\p{Co}\p{Cn}]/u.test(text)) out.push({ rule: "plain-text", where, message: "Hidden or control characters aren't allowed." });
@@ -107,11 +111,11 @@ export function violations(input: unknown, c: Catalog): Violation[] {
 }
 
 const PACE = { quick: 2.6, normal: 3.2, slow: 4 };
-/** Timing belongs to code: the ad always lands between 15 and 20 seconds, inside each recording's length. */
-function timing(want: { ideal: number; min: number; max: number }[]): number[] {
+/** Timing belongs to code: the ad lands on the length the person chose (15 to 20 s), inside each recording's length. */
+function timing(want: { ideal: number; min: number; max: number }[], seconds: number): number[] {
   const t = want.map((w) => Math.round(Math.min(w.max, Math.max(w.min, w.ideal)) * 10));
-  const sum = () => t.reduce((a, b) => a + b, 0);
-  for (const [off, step, room] of [[() => sum() < 150, 1, (i: number) => t[i] < Math.floor(want[i].max * 10)], [() => sum() > 200, -1, (i: number) => t[i] > Math.ceil(want[i].min * 10)]] as const)
+  const sum = () => t.reduce((a, b) => a + b, 0), goal = seconds * 10;
+  for (const [off, step, room] of [[() => sum() < goal, 1, (i: number) => t[i] < Math.floor(want[i].max * 10)], [() => sum() > goal, -1, (i: number) => t[i] > Math.ceil(want[i].min * 10)]] as const)
     for (let moved = true; off() && moved; ) { moved = false; for (let i = 0; i < t.length && off(); i++) if (room(i)) { t[i] += step; moved = true; } }
   return t.map((n) => n / 10);
 }
@@ -129,10 +133,10 @@ export function compile(input: unknown, base: Plan, c: Catalog): Plan {
     { ideal: 2.8, min: 2, max: 5 },
     ...d.steps.map((s, i) => ({ ideal: PACE[s.pace], min: 2.4, max: Math.min(6, (screen(s.screen).asset.duration ?? 6) - trims[i]) })),
     { ideal: 3, min: 2, max: 5 }, { ideal: 2.8, min: 2, max: 5 },
-  ]);
+  ], base.seconds);
   const n = d.steps.length;
   const plan = planSchema.parse({
-    template: base.template, skin: base.skin, hands: base.hands, photos: base.photos, story: base.story, brand: { ...base.brand }, brief: base.brief,
+    template: base.template, skin: base.skin, hands: base.hands, photos: base.photos, story: base.story, brand: { ...base.brand, name: !base.brand.name || base.brand.name === "Your app" ? d.app_name || base.brand.name : base.brand.name }, brief: base.brief, seconds: base.seconds,
     hook: { text: d.hook, duration: time[0] },
     steps: d.steps.map((s, i) => {
       const from = screen(s.screen), e = from.elements.find((x) => x.id === s.tap);

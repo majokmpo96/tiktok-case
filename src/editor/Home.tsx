@@ -1,12 +1,9 @@
 /** The landing page: what the tool does, the three formats, how it works and recent videos. */
-import { Player } from "@remotion/player";
 import React from "react";
-import { FPS, H, W } from "../plan";
 import type { Home as HomeData } from "../state";
 import { TEMPLATES, template } from "../templates";
-import { totalFrames } from "../timeline";
-import { Ad } from "../video/Ad";
 import { go, secs, when } from "./api";
+import { Preview } from "./Preview";
 
 const STEPS = [
   ["Choose a format", "How-to tutorial, creator review or problem-to-solution story."],
@@ -21,7 +18,6 @@ const PROMISES = [
 ];
 
 export function Home({ home }: { home: HomeData | null }) {
-  const sample = home?.sample, plan = sample?.plans["in-use"];
   const recent = home?.projects.slice(0, 4) ?? [];
   return (
     <div className="home">
@@ -32,12 +28,10 @@ export function Home({ home }: { home: HomeData | null }) {
           <p className="lede">Upload screenshots or recordings and pick a format. An agent writes the ad, your interface stays exactly as you designed it, and every video passes a design audit before it can be published.</p>
           <div className="row">
             <button className="btn go big" onClick={() => go("/new")}>Create a video</button>
-            {recent.length > 0 && <button className="btn big" onClick={() => go("/history")}>See your videos</button>}
           </div>
           <p className="note">15 to 20 seconds · 1080 × 1920 · ready for vertical feeds</p>
         </div>
-        <div className="hero-phone">{plan && sample ? <Player component={Ad} inputProps={{ plan, assets: sample.assets }} durationInFrames={totalFrames(plan)} fps={FPS} compositionWidth={W} compositionHeight={H}
-          style={{ width: "100%", height: "100%" }} loop autoPlay initiallyMuted acknowledgeRemotionLicense /> : <div className="loading">Loading…</div>}</div>
+        <div className="hero-phone"><Preview home={home} id={home?.previews.includes("everyday") ? "everyday" : "in-use"} controls={false} /></div>
       </section>
 
       <section className="band">

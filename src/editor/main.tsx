@@ -5,6 +5,8 @@ import type { Plan } from "../plan";
 import type { Home, ProjectView } from "../state";
 import { Detail, History } from "./History";
 import { Home as HomePage } from "./Home";
+import { Brief } from "./Brief";
+import { Loader, Mark } from "./Mark";
 import { References } from "./References";
 import { Review } from "./Review";
 import { Templates } from "./Templates";
@@ -40,7 +42,8 @@ function ProjectPage({ id, page, fail }: { id: string; page: string; fail: (e: u
     clearTimeout(timer.current);
     timer.current = setTimeout(() => flush().catch(fail), 450);
   };
-  if (!p) return <div className="page"><p className="note">Loading…</p></div>;
+  if (!p) return <Loader label="Opening your video…" />;
+  if (page === "brief") return <Brief p={p} setProject={setProject} fail={fail} />;
   if (page === "references") return <References p={p} plan={plan} edit={edit} setProject={setProject} fail={fail} flush={flush} />;
   return <Review p={p} plan={plan} edit={edit} setProject={setProject} fail={fail} flush={flush} refresh={refresh} />;
 }
@@ -58,27 +61,35 @@ function App() {
     setError(e instanceof Error ? e.message : String(e));
   }, []);
   const loadHome = useCallback(() => api<Home>("/api/home").then(setHome).catch(fail), [fail]);
+  // The opening animation stays at least a moment, then fades once the first data is in.
+  useEffect(() => {
+    const el = document.getElementById("splash"); if (!el) return;
+    const t = setTimeout(() => { el.classList.add("gone"); setTimeout(() => el.remove(), 600); }, home || error ? Math.max(0, 1300 - performance.now()) : 6000);
+    return () => clearTimeout(t);
+  }, [home, error]);
   useEffect(() => { loadHome(); }, [route[0], route[1], route[2], loadHome]);
   const [section, id, sub] = route;
   const finished = !!home?.projects.some((p) => p.status === "exported" || p.status === "published");
-  const steps = [["new", "Template"], ["references", "References"], ["generate", "Generate"], ["review", "Review"]];
-  const at = section === "new" ? 0 : section === "p" ? (sub === "references" ? 1 : 3) : -1;
+  const steps = [["new", "Template"], ["brief", "Prompt"], ["references", "References"], ["generate", "Generate"], ["review", "Review"]];
+  const at = section === "new" ? 0 : section === "p" ? (sub === "brief" ? 1 : sub === "references" ? 2 : 4) : -1;
   return (
     <div className="shell">
       <header>
-        <h1><a href="#/" aria-label="Creative Studio for Apps, home">Creative Studio <span>for Apps</span></a></h1>
+        <h1><a href="#/" aria-label="Creative Studio for Apps, home"><Mark />Creative Studio <span>for Apps</span></a></h1>
         {at >= 0 && <ol className="stepper" aria-label="Progress">{steps.map(([k, label], i) => <li key={k} className={i < at ? "done" : i === at ? "now" : ""} aria-current={i === at ? "step" : undefined}>{i + 1}. {label}</li>)}</ol>}
         <nav>
           {/* Offered once a video is finished, to start the next one. */}
           {finished && section !== "new" && section !== undefined && <button className="btn go" onClick={() => go("/new")}>New video</button>}
-          <button className={`btn ${section === "history" ? "light" : "dark"}`} onClick={() => go("/history")}>History</button>
+          {/* Inside the studio only, not on the home page. */}
+          {section !== undefined && <button className={`btn ${section === "history" ? "light" : "dark"}`} onClick={() => go("/history")}>History</button>}
         </nav>
       </header>
-      <div className="content">
+      {/* Each view slides in when the route changes. */}
+      <div className="content view" key={route.slice(0, 3).join("/")}>
         {section === "p" && id ? <ProjectPage key={id} id={id} page={sub ?? "review"} fail={fail} />
           : section === "history" && id ? <DetailPage id={id} fail={fail} />
           : section === "history" ? <History home={home} setIntegration={(integration) => setHome((h) => h && { ...h, integration })} fail={fail} />
-          : section === "new" ? <Templates home={home} fail={fail} reload={loadHome} />
+          : section === "new" ? <Templates home={home} fail={fail} />
           : <HomePage home={home} />}
       </div>
       <footer>Independent concept, not a TikTok product. App UI is never redrawn: every video is checked against your original files.</footer>
@@ -90,7 +101,7 @@ function App() {
 function DetailPage({ id, fail }: { id: string; fail: (e: unknown) => void }) {
   const [p, setP] = useState<ProjectView | null>(null);
   useEffect(() => { api<ProjectView>(`/api/projects/${id}`).then(setP).catch(fail); }, [id, fail]);
-  return p ? <Detail p={p} fail={fail} setProject={setP} /> : <div className="page"><p className="note">Loading…</p></div>;
+  return p ? <Detail p={p} fail={fail} setProject={setP} /> : <Loader />;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

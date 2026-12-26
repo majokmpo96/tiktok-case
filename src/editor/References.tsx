@@ -46,7 +46,7 @@ export function References({ p, plan, edit, setProject, fail, flush }: Props) {
 
   return (
     <div className="page narrow">
-      <div className="intro"><p className="kicker">Step 2 of 4</p><h2>Add your references</h2>
+      <div className="intro"><p className="kicker">Step 3 of 5</p><h2>Add your references</h2>
         <p>Template: <b>{template(p.template).name}</b>{" "}
           <select aria-label="Change template" value={p.template} onChange={(e) => setTemplate(e.target.value as TemplateId)}>{TEMPLATE_IDS.map((t) => <option key={t} value={t}>{TEMPLATES.find((x) => x.id === t)!.name}</option>)}</select></p>
       </div>
@@ -89,18 +89,26 @@ export function References({ p, plan, edit, setProject, fail, flush }: Props) {
           </form>
           <label className="btn file">{reading ? "Reading…" : "Upload a file"}<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md" disabled={reading} onChange={(e) => { guideFile(e.target.files); e.target.value = ""; }} /></label>
         </div>}
-        <p className="note">The agent reads them for tone and voice. Colours found here show up as suggestions in the colour pickers below.</p>
+        <p className="note">The AI reads them for tone and voice. Their colours join the palette below.</p>
+      </section>
+
+      <section className="block">
+        <h3>Your prompt</h3>
+        <p>{p.brief ? <q>{p.brief}</q> : <span className="note">No prompt: the AI writes from your screens alone.</span>} · {p.seconds ?? 18}-second video · <a href={`#/p/${p.id}/brief`}>Edit</a></p>
       </section>
 
       {plan && <section className="block">
-        <h3>Brand and brief</h3>
-        <label>App name<input maxLength={30} value={plan.brand.name} onChange={(e) => patch("brand", { name: e.target.value })} /></label>
-        <label>Campaign brief<textarea maxLength={2000} value={plan.brief} placeholder="What the app does, who it's for and the offer. Prices and claims in the ad must appear here or on a screen." onChange={(e) => edit({ ...plan, brief: e.target.value })} /></label>
-        <datalist id="guide-colors">{g?.colors.map((c) => <option key={c} value={c.toLowerCase()} />)}</datalist>
-        <div className="four">
-          {(["primary", "ink", "stage"] as const).map((k) => <label key={k}>{{ primary: "Brand colour", ink: "Text panel", stage: "Backdrop" }[k]}<input type="color" list="guide-colors" value={plan.brand[k]} onChange={(e) => patch("brand", { [k]: e.target.value })} /></label>)}
-          <label>Button<input type="color" list="guide-colors" value={plan.cta.color} onChange={(e) => patch("cta", { color: e.target.value })} /></label>
-        </div>
+        <h3>Colours</h3>
+        {p.palette?.length ? <>
+          <div className="palette">{([["Brand", "primary"], ["Text panel", "ink"], ["Backdrop", "stage"], ["Button", "cta"]] as const).map(([label, k]) => {
+            const cur = k === "cta" ? plan.cta.color : plan.brand[k];
+            return <fieldset key={k}><legend>{label}</legend>
+              {p.palette!.map((c) => <label key={c} className={`sw ${cur.toUpperCase() === c ? "on" : ""}`} title={c} style={{ background: c }}>
+                <input type="radio" name={k} aria-label={`${label} ${c}`} checked={cur.toUpperCase() === c} onChange={() => k === "cta" ? patch("cta", { color: c }) : patch("brand", { [k]: c })} /></label>)}
+            </fieldset>;
+          })}</div>
+          <p className="note">Read from your screens{g?.colors.length ? " and brand guidelines" : ""} and assigned by code. The video can use only these colours: pick another one for any role.</p>
+        </> : <p className="note">Add a screen to read its colours.</p>}
         {p.template === "everyday" && <>
           <fieldset className="skins"><legend>Skin tone</legend>
             {(Object.keys(SKINS) as Skin[]).map((s) => <label key={s} className="skin"><input type="radio" name="skin" checked={plan.skin === s} onChange={() => edit({ ...plan, skin: s })} /><span style={{ background: SKINS[s][0] }} />{s[0].toUpperCase() + s.slice(1)}</label>)}
@@ -113,7 +121,7 @@ export function References({ p, plan, edit, setProject, fail, flush }: Props) {
 
       <div className="generate">
         <div><b>{assets.length ? `${assets.length} ${assets.length === 1 ? "file" : "files"} ready` : "Add at least one screen"}</b>
-          <span>{p.agentReady ? `The agent writes the hook, captions, taps and end card${p.template === "everyday" && plan?.hands === "photo" ? ", then Gemini makes the photos" : ""}. Takes about a minute.` : "The agent is off: no API key on the server. Generate fills the template with placeholder copy."}</span></div>
+          <span>{p.agentReady ? `The agent writes the hook, captions, taps and end card${p.template === "everyday" && plan?.hands === "photo" ? ", then Veo films the opening scenes and Gemini makes the photos. Takes two to four minutes." : ". Takes about a minute."}` : "The agent is off: no API key on the server. Generate fills the template with placeholder copy."}</span></div>
         <button className="btn go big" disabled={!assets.length || starting || uploading} onClick={generate}>{starting ? "Starting…" : "Generate video"}</button>
       </div>
     </div>

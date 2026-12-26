@@ -1,4 +1,25 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Creative Studio for Apps</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8'/><rect x='10' y='6' width='12' height='20' rx='3' fill='white'/></svg>"></head>
-<body><div id="root"></div><script type="module" src="/src/editor/main.tsx"></script></body></html>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'><rect width='40' height='40' rx='11'/><rect x='11.5' y='6.5' width='17' height='27' rx='4.5' fill='none' stroke='white' stroke-width='2.6'/><path d='M17.5 15.2v9.6l8-4.8z' fill='%23FE2C55'/></svg>">
+<style>
+/* Opening animation: shown at once, before any script, and faded out when the app is ready. */
+#splash{position:fixed;inset:0;z-index:100;background:#000;color:#fff;display:grid;place-items:center;transition:opacity .5s ease,visibility .5s}
+#splash.gone{opacity:0;visibility:hidden}
+#splash .in{display:grid;justify-items:center;gap:18px;font:700 22px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;letter-spacing:-.01em}
+#splash svg{animation:pop .7s cubic-bezier(.2,1.4,.4,1) both}
+#splash .play{transform-origin:21px 20px;animation:play .5s .45s cubic-bezier(.2,1.6,.4,1) both}
+#splash .spark{transform-origin:31.5px 9px;animation:spark 1.6s .7s ease-in-out infinite}
+#splash .name{opacity:0;animation:rise .6s .55s ease both}#splash .name span{color:#9a9a9a;font-weight:500}
+#splash .bar{width:160px;height:3px;border-radius:3px;background:#222;overflow:hidden}
+#splash .bar i{display:block;height:100%;width:40%;border-radius:3px;background:linear-gradient(90deg,#25F4EE,#FE2C55);animation:slide 1.1s ease-in-out infinite}
+@keyframes pop{from{transform:scale(.4) rotate(-12deg);opacity:0}to{transform:none;opacity:1}}
+@keyframes play{from{transform:scale(0)}to{transform:none}}
+@keyframes spark{0%,100%{transform:scale(1) rotate(0)}50%{transform:scale(1.35) rotate(45deg)}}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes slide{0%{transform:translateX(-110%)}100%{transform:translateX(260%)}}
+@media (prefers-reduced-motion:reduce){#splash *{animation:none!important;opacity:1!important}}
+</style></head>
+<body><div id="splash" aria-hidden="true"><div class="in">
+<svg width="84" height="84" viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#fff"/><rect x="11.5" y="6.5" width="17" height="27" rx="4.5" fill="none" stroke="#000" stroke-width="2.6"/><path class="play" d="M17.5 15.2v9.6l8-4.8z" fill="#FE2C55"/><path class="spark" d="M31.5 5.5l1.1 2.6 2.6 1.1-2.6 1.1-1.1 2.6-1.1-2.6-2.6-1.1 2.6-1.1z" fill="#25F4EE" stroke="#000" stroke-width=".6"/></svg>
+<div class="name">Creative Studio <span>for Apps</span></div><div class="bar"><i></i></div></div></div>
+<div id="root"></div><script type="module" src="/src/editor/main.tsx"></script></body></html>

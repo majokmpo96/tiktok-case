@@ -1,3 +1,4 @@
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,9 +18,10 @@ import { catalogOf, compile } from "./lock";
 import { BadInput, DATA, Gone, Tampered, abs, frameAt, hashFile, ingest, verifyAssets } from "./media";
 import { demoMetrics } from "./metrics";
 import { PhotoFailed, geminiKey, photosFor } from "./photos";
+import { paletteOf } from "./palette";
 import { runQa } from "./qa";
 import { prepare, render, storyboard } from "./render";
-import { SAMPLE_FILES, SAMPLE_STORY, samplePlan } from "./sample";
+import { SAMPLE_FILES, samplePlan } from "./sample";
 import { DAMAGES, damage, type Damage } from "./simulate";
 
 // Hosted copies set REQUIRE_PASSWORD, so one can never go online open to anyone.
@@ -51,7 +53,10 @@ const save = () => (writing = writing.catch(() => {}).then(async () => {
 }));
 
 // The renderer reads screens from a loopback-only address, separate from the public app.
-const loopback = express().use("/files", express.static(DATA)).listen(0, "127.0.0.1");
+/** Media made once with Gemini and Veo by the "Make preview media" workflow and committed: stock backdrops and the sample's photos. */
+const STOCK_DIR = path.resolve("demo/media");
+const STOCK = existsSync(STOCK_DIR) ? readdirSync(STOCK_DIR).filter((f) => /^bg-[\w-]+\.jpg$/.test(f)) : [];
+const loopback = express().use("/files/stock", express.static(STOCK_DIR)).use("/files", express.static(DATA)).listen(0, "127.0.0.1");
 await once(loopback, "listening");
 const internal = `http://127.0.0.1:${(loopback.address() as { port: number }).port}`;
 
@@ -71,7 +76,8 @@ if (process.env.APP_PASSWORD) {
   });
 }
 // Only screens and audit evidence are public. Finished videos leave through the gated download route alone.
-app.use("/files", (q, r, next) => (/^\/assets\/[\w.-]+$|^\/photos\/[\w-]+\.jpg$|^\/versions\/[\w-]+\/\d+-\d+-(expected|actual)\.png$/.test(q.path) ? next() : void r.sendStatus(404)));
+app.use("/files", (q, r, next) => (/^\/assets\/[\w.-]+$|^\/photos\/[\w-]+\.(jpg|mp4)$|^\/stock\/[\w-]+\.(jpg|mp4)$|^\/versions\/[\w-]+\/\d+-\d+-(expected|actual)\.png$/.test(q.path) ? next() : void r.sendStatus(404)));
+app.use("/files/stock", express.static(STOCK_DIR, { index: false, dotfiles: "deny", maxAge: "1h" }));
 app.use("/files", express.static(DATA, { index: false, dotfiles: "deny", maxAge: "1h" }));
 
 export const LIMITS = { fileMB: 200, files: 10, minRecording: 2.4, maxRecording: 60 };
@@ -82,17 +88,17 @@ const guideUpload = multer({ dest: path.join(tmpdir(), "ui-uploads"), limits: { 
 let sample: Asset[] | null = null;
 const loadSample = async () => (sample ??= await Promise.all(SAMPLE_FILES.map(([f, m]) => ingest(path.resolve("demo/screens", f), f, m))));
 // With a Gemini key, the story template's preview uses real-looking photos. Made once; kept on disk.
-let samplePhotos: Pick<Plan, "photos" | "story"> | null = null, sampleStarted = 0, sampleError: string | null = null;
-const startSamplePhotos = (list: Asset[]) => {
-  // One attempt at a time, and after a failure wait 10 minutes, so a bad key never loops on the API.
-  if (samplePhotos || !geminiKey() || Date.now() - sampleStarted < (sampleError ? 600_000 : Infinity)) return;
-  sampleStarted = Date.now(); sampleError = null;
-  const plan = { ...samplePlan(list, "everyday"), hands: "photo" as const };
-  console.log("Making the story preview's photos with Gemini…");
-  photosFor(plan, (n, of) => console.log(`Preview photo ${n} of ${of} ready`), SAMPLE_STORY)
-    .then((x) => { samplePhotos = x; console.log("Story preview ready."); })
-    .catch((e) => { sampleError = e instanceof PhotoFailed ? e.message : "The photos failed."; console.error("Story preview photos:", e instanceof Error ? e.message : e); });
-};
+/** The story sample's clips and photos, made once by the workflow and committed (demo/media/sample.json). */
+const samplePhotos = ((): Pick<Plan, "photos" | "story"> | null => {
+  try {
+    const m = planSchema.pick({ photos: true, story: true }).parse(JSON.parse(readFileSync(path.join(STOCK_DIR, "sample.json"), "utf8")));
+    mkdirSync(abs("photos"), { recursive: true });
+    for (const { file } of [...m.photos, ...m.story]) if (!existsSync(abs(file))) copyFileSync(path.join(STOCK_DIR, path.basename(file)), abs(file));
+    return m;
+  } catch { return null; }
+})();
+/** Templates with a pre-rendered preview video, so the pages show it at once. */
+const PREVIEWS = TEMPLATE_IDS.filter((t) => ["dist", "public"].some((d) => existsSync(path.resolve(d, "previews", `${t}.mp4`))));
 const samplePlans = (list: Asset[]) => Object.fromEntries(TEMPLATE_IDS.map((t) => {
   const plan = samplePlan(list, t);
   return [t, t === "everyday" && samplePhotos ? { ...plan, hands: "photo", ...samplePhotos } : plan];
@@ -110,13 +116,20 @@ const blank = (name: string, template: TemplateId, accent?: string | null): Plan
   brand: { name: name.slice(0, 30), primary: accent ?? "#E8472B", ink: "#161616", stage: "#EDEDED" },
   hook: { text: "Your hook goes here", duration: 3 },
   steps: [], reward: { text: "Done!", subtext: "", effect: "confetti", assetId: null, duration: 3 },
-  cta: { text: "Try it today", button: "Download", color: accent ?? "#E8472B", duration: 3 }, brief: "",
+  cta: { text: "Try it today", button: "Download", color: accent ?? "#E8472B", duration: 3 }, brief: "", seconds: 18,
 });
+/** Brand colours come only from the person's files: the palette read from screens and guidelines. */
+async function applyPalette(p: Project) {
+  const pal = await paletteOf(Object.values(p.assets), p.guidelines).catch(() => null);
+  p.palette = pal?.colors ?? [];
+  if (pal && p.plan) p.plan = { ...p.plan, brand: { ...p.plan.brand, primary: pal.primary, ink: pal.ink, stage: pal.stage }, cta: { ...p.plan.cta, color: pal.primary } };
+}
 const newStep = (a: Asset, n: number) => ({ id: `s${Date.now()}${n}`, assetId: a.id, caption: "Describe this step", duration: Math.max(2.4, Math.min(3.2, a.duration ?? 3.2)), tap: a.suggestedTap, motion: "zoom" as const, trimStart: 0 });
 
 const checkPlan = (p: Project, body: unknown): Plan => {
-  const plan = planSchema.parse(body);
+  const plan = { ...planSchema.parse(body), brief: p.brief ?? p.plan?.brief ?? "", seconds: p.seconds ?? p.plan?.seconds ?? 18 };
   if (plan.template !== p.template) throw new BadInput("Change the template from the template picker.");
+  if (p.palette?.length) for (const c of [plan.brand.primary, plan.brand.ink, plan.brand.stage, plan.cta.color]) if (!p.palette.includes(c.toUpperCase())) throw new BadInput("Pick colours from your screens and brand guidelines.");
   for (const id of [...plan.steps.map((s) => s.assetId), plan.reward.assetId]) if (id && !p.assets[id]) throw new BadInput("A step uses a screen that no longer exists.");
   for (const [i, s] of plan.steps.entries()) {
     const d = p.assets[s.assetId].duration;
@@ -144,15 +157,14 @@ const summary = (p: Project): Summary => {
     iterations: p.iterations.length, renders: p.versions.filter((v) => !v.simulate).length, publication: p.publication, metrics: metricsOf(p),
   };
 };
-const view = (p: Project): ProjectView => ({ ...p, metrics: metricsOf(p), agentReady: !!process.env.ANTHROPIC_API_KEY, photosReady: !!geminiKey(), integration: db.integration });
+const view = (p: Project): ProjectView => ({ ...p, metrics: metricsOf(p), agentReady: !!process.env.ANTHROPIC_API_KEY, photosReady: !!geminiKey(), integration: db.integration, stock: STOCK });
 const touch = async (p: Project) => { p.updatedAt = now(); await save(); };
 
 /* ---------- Home and projects ---------- */
 app.get("/api/home", async (_q, r) => {
   const list = await loadSample().catch(() => null);
-  if (list) startSamplePhotos(list);
   const home: Home = {
-    projects: [...db.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(summary), integration: db.integration, agentReady: !!process.env.ANTHROPIC_API_KEY, photosReady: !!geminiKey(), photosError: sampleError,
+    projects: [...db.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(summary), integration: db.integration, agentReady: !!process.env.ANTHROPIC_API_KEY, photosReady: !!geminiKey(), previews: PREVIEWS, stock: STOCK,
     sample: list && { assets: Object.fromEntries(list.map((a) => [a.id, withUrl(a)])), plans: samplePlans(list) },
   };
   r.json(home);
@@ -168,7 +180,9 @@ app.post("/api/projects", async (q, r) => {
     const plan = samplePlan(list, template);
     p.name = "Reloop sample";
     // The sample starts from the brand and brief only: Generate writes the copy.
+    p.brief = plan.brief; p.seconds = 18;
     p.plan = { ...blank(plan.brand.name, template), brand: plan.brand, brief: plan.brief, cta: { ...plan.cta, text: "Try it today", button: "Download" }, steps: list.slice(0, 3).map((a, i) => newStep(a, i)) };
+    await applyPalette(p);
   }
   db.projects.push(p);
   await save();
@@ -179,9 +193,11 @@ app.get("/api/projects/:id", (q, r) => { r.json(view(find(q.params.id))); });
 
 app.patch("/api/projects/:id", async (q, r) => {
   const p = find(q.params.id);
-  const body = z.strictObject({ name: z.string().trim().min(1).max(60).optional(), template: z.enum(TEMPLATE_IDS).optional() }).parse(q.body);
+  const body = z.strictObject({ name: z.string().trim().min(1).max(60).optional(), template: z.enum(TEMPLATE_IDS).optional(), brief: z.string().max(2000).optional(), seconds: z.number().int().min(15).max(20).optional() }).parse(q.body);
   if (busy(p)) throw new BadInput("Wait for the current job to finish.");
   if (body.name) p.name = body.name;
+  if (body.brief !== undefined) { p.brief = body.brief.trim(); if (p.plan) p.plan = { ...p.plan, brief: p.brief }; }
+  if (body.seconds !== undefined) { p.seconds = body.seconds; if (p.plan) p.plan = { ...p.plan, seconds: body.seconds }; }
   if (body.template) { p.template = body.template; if (p.plan) p.plan = { ...p.plan, template: body.template }; }
   await touch(p); r.json(view(p));
 });
@@ -206,9 +222,10 @@ app.post("/api/projects/:id/assets", upload.array("files", LIMITS.files), async 
   }
   if (added.length) {
     if (p.name === "Untitled video") p.name = added[0].name.replace(/\.[^.]+$/, "").slice(0, 60);
-    p.plan ??= blank("Your app", p.template, added.find((a) => a.accent)?.accent);
+    p.plan ??= { ...blank("Your app", p.template, added.find((a) => a.accent)?.accent), brief: p.brief ?? "", seconds: p.seconds ?? 18 };
     for (const a of added) if (p.plan.steps.length < 4 && !p.plan.steps.some((s) => s.assetId === a.id)) p.plan.steps.push(newStep(a, p.plan.steps.length + 1));
   }
+  await applyPalette(p);
   await touch(p);
   r.json({ project: view(p), errors });
 });
@@ -222,6 +239,7 @@ app.delete("/api/projects/:id/assets/:aid", async (q, r) => {
     p.plan.steps = p.plan.steps.filter((s) => s.assetId !== aid);
     if (p.plan.reward.assetId === aid) p.plan.reward.assetId = null;
   }
+  await applyPalette(p);
   await touch(p); r.json(view(p));
 });
 
@@ -230,15 +248,17 @@ app.post("/api/projects/:id/guidelines", guideUpload.single("file"), async (q, r
   if (!q.file) throw new BadInput("Choose a file.");
   try { p.guidelines = await fromFile(q.file.path, Buffer.from(q.file.originalname, "latin1").toString("utf8")); }
   finally { await unlink(q.file.path).catch(() => {}); }
+  await applyPalette(p);
   await touch(p); r.json(view(p));
 });
 app.post("/api/projects/:id/guidelines/link", async (q, r) => {
   const p = find(q.params.id);
   const { url } = z.strictObject({ url: z.string().max(2000) }).parse(q.body);
   p.guidelines = await fromLink(url);
+  await applyPalette(p);
   await touch(p); r.json(view(p));
 });
-app.delete("/api/projects/:id/guidelines", async (q, r) => { const p = find(q.params.id); p.guidelines = null; await touch(p); r.json(view(p)); });
+app.delete("/api/projects/:id/guidelines", async (q, r) => { const p = find(q.params.id); p.guidelines = null; await applyPalette(p); await touch(p); r.json(view(p)); });
 
 app.put("/api/projects/:id/plan", async (q, r) => {
   const p = find(q.params.id);
@@ -250,7 +270,7 @@ app.put("/api/projects/:id/plan", async (q, r) => {
 async function withPhotos(plan: Plan, job: Job): Promise<Plan> {
   if (plan.template !== "everyday" || plan.hands !== "photo") return plan;
   if (!geminiKey()) { job.log.push({ kind: "info", text: "No Gemini key on the server, so the hands are illustrated." }); return { ...plan, hands: "illustrated", photos: [], story: [] }; }
-  job.log.push({ kind: "info", text: `Making ${plan.steps.length + 3} realistic photos with Gemini…` });
+  job.log.push({ kind: "info", text: `Filming 2 scenes with Veo and making ${plan.steps.length + 1} photos with Gemini…` });
   try {
     const { photos, story } = await photosFor(plan, (n, of) => job.log.push({ kind: "info", text: `Photo ${n} of ${of} ready` }));
     return planSchema.parse({ ...plan, photos, story });
@@ -302,7 +322,7 @@ app.post("/api/projects/:id/generate", async (q, r) => {
     const context = `<template name="${info.name}">${info.description} ${GUIDANCE[p.template]}</template>`
       + (g?.text ? `\n<brand_guidelines source="${g.source === "link" ? g.url : g.name}">\n${g.text.slice(0, 15000)}\n</brand_guidelines>` : "");
     const contextImage = g?.image ? (await readFile(abs(g.image))).toString("base64") : undefined;
-    const out = await runAgent({ client: liveClient(), catalog, base, images, request, context, contextImage, log: (e) => job.log.push(e), preview: (plan) => storyboard({ plan, assets: urlsFor(assets), files }) });
+    const out = await runAgent({ client: liveClient(), catalog, base, images, request, context, contextImage, log: (e) => job.log.push(e), preview: (plan) => storyboard({ plan, assets: urlsFor(assets), files, stock: STOCK }) });
     // Compiled again from the project as it is now, so protected values are the person's latest ones.
     await record(compile(out.draft, p.plan!, catalog), true, out.note);
   } catch (e) {
@@ -328,7 +348,7 @@ async function produce(p: Project, v: Version, assets: Record<string, Asset>) {
     const swap = v.simulate ? await damage(v.simulate as Damage, v.plan, assets, `${dir}/ui`) : null;
     if (swap) v.damaged = swap.what;
     // The audit is never told about the damage: it only gets the MP4 and the original uploads.
-    await render({ plan: v.plan, assets: urlsFor(assets, swap), files }, `${dir}/ad.mp4`, (n) => { v.progress = n; });
+    await render({ plan: v.plan, assets: urlsFor(assets, swap), files, stock: STOCK }, `${dir}/ad.mp4`, (n) => { v.progress = n; });
     v.stage = "checking";
     v.report = await runQa(abs(`${dir}/ad.mp4`), v.plan, assets, dir);
     v.file = `${dir}/ad.mp4`;
