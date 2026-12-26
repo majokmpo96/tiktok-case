@@ -19,6 +19,8 @@ Open http://localhost:4300. Without a key everything works except the agent. The
 
 **On Hugging Face Spaces (Docker Spaces need a PRO plan):** add the Actions secrets `HF_TOKEN` (a Hugging Face token with write access) and `APP_PASSWORD`, plus `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` if you want the agent and realistic hands. Run "Deploy to Hugging Face" in Actions to deploy to a private Space called `creative-studio`; make it public in the Space's settings to share the link. Sign in with the user name `demo`. Projects are lost when the Space restarts.
 
+**On Railway:** New Project > Deploy from GitHub repo. In Variables set `PORT=4300`, `APP_PASSWORD`, and the API keys; then Settings > Networking > Generate Domain on port 4300. Renders need about 3 GB of memory, more than the trial's 1 GB per service.
+
 **Realistic hands:** with `GEMINI_API_KEY` set, the everyday template asks a Gemini image model for photos of hands holding a phone with a blank green screen. Code finds the green screen and places the real UI there; a photo with a tilted or covered screen is discarded. `GEMINI_IMAGE_MODEL` picks the model.
 
 **From GitHub Actions:** add `ANTHROPIC_API_KEY` as an Actions secret and run "Make an ad with the live agent". The video and the agent's log are attached to the run.
