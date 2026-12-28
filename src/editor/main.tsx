@@ -15,6 +15,9 @@ import { api, go, json } from "./api";
 const useRoute = () => {
   const [hash, setHash] = useState(location.hash.slice(1) || "/");
   useEffect(() => { const on = () => setHash(location.hash.slice(1) || "/"); addEventListener("hashchange", on); return () => removeEventListener("hashchange", on); }, []);
+  // A new step starts at the top, not where the last one was scrolled to (most noticeable on phones).
+  const viewKey = hash.split("/").filter(Boolean).slice(0, 3).join("/");
+  useEffect(() => { scrollTo({ top: 0, behavior: "instant" as ScrollBehavior }); }, [viewKey]);
   return hash.split("/").filter(Boolean);
 };
 

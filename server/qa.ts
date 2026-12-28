@@ -221,8 +221,9 @@ export async function runQa(mp4: string, plan: Plan, assets: Record<string, Asse
       // Safety net: digits that read differently even though pixels are within tolerance.
       if (!diff.boxes.length && needText) {
         const digits = (ws: Word[]) => ws.filter((w) => w.conf > 80 && /\d/.test(w.text) && norm(w.text).length > 1).map((w) => norm(w.text));
-        const bag = gotWords.map((w) => norm(w.text));
-        const lost = digits(refWords).filter((t) => !bag.includes(t));
+        // The reader may split "$45.00" into "$45" and "00" in one frame and not the other: compare against the read text as one run.
+        const run = gotWords.map((w) => norm(w.text)).join("");
+        const lost = digits(refWords).filter((t) => !run.includes(t));
         if (lost.length) local.push({ check: "legibility", status: "review", title: `“${lost.slice(0, 3).join("”, “")}” didn't read back clearly`, detail: "Pixels match your upload, but the text reader got a different result. Check it by eye.", where: cp.label });
       }
       const status: Status = local.some((x) => x.status === "fail") ? "fail" : local.length ? "review" : "pass";

@@ -11,8 +11,10 @@ export async function damage(kind: Damage, plan: Plan, assets: Record<string, As
   const inUse = [...new Set(plan.steps.map((s) => s.assetId))].map((id) => assets[id]);
   const step = plan.steps.find((s) => s.tap && (kind === "price" || kind === "text" ? assets[s.assetId].words.length : true)) ?? plan.steps[0];
   const isPrice = (t: string) => /[$€£]?\d+/.test(t);
+  // A real, printed price ("$6.20", "$45"), read with confidence: OCR can find currency-like specks in a product photo.
+  const clear = (w: Asset["words"][number]) => /^[$€£]\d+(?:[.,]\d{2})?$/.test(w.text) && w.conf >= 80;
   let a = assets[step.assetId];
-  if (kind === "price") a = inUse.filter((x) => x.words.some((w) => /[$€£]\d/.test(w.text))).sort((p, q) => Number(p.kind === "video") - Number(q.kind === "video"))[0] ?? inUse.find((x) => x.words.some((w) => isPrice(w.text))) ?? a;
+  if (kind === "price") a = inUse.find((x) => x.kind === "image" && x.words.some(clear)) ?? inUse.filter((x) => x.words.some((w) => /[$€£]\d/.test(w.text))).sort((p, q) => Number(p.kind === "video") - Number(q.kind === "video"))[0] ?? inUse.find((x) => x.words.some((w) => isPrice(w.text))) ?? a;
   const still = a.kind === "image" ? await readFile(abs(a.master)) : await frameAt(abs(a.master), 0);
   const W = a.width, H = a.height;
   const patches: { left: number; top: number; input: Buffer }[] = [];
@@ -22,7 +24,7 @@ export async function damage(kind: Damage, plan: Plan, assets: Record<string, As
   if (kind === "price" || kind === "text") {
     const words = a.words.length ? a.words : await ocr(still);
     const word = kind === "price"
-      ? words.filter((w) => /[$€£]\d/.test(w.text)).sort((p, q) => q.h - p.h)[0] ?? words.find((w) => /\d/.test(w.text))
+      ? words.filter(clear).sort((p, q) => q.h - p.h)[0] ?? words.filter((w) => /[$€£]\d/.test(w.text)).sort((p, q) => q.h - p.h)[0] ?? words.find((w) => /\d/.test(w.text))
       : [...words].filter((w) => w.text.length > 4 && !/\d/.test(w.text)).sort((p, q) => q.w * q.h - p.w * p.h)[0];
     if (!word) throw new Error(`No ${kind === "price" ? "price" : "text"} was found on these screens to damage.`);
     const m = word.h * H * 0.25;

@@ -104,7 +104,7 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
           <div className="fit"><div><Player ref={player} component={Ad} inputProps={inputProps} durationInFrames={totalFrames(plan)} fps={FPS} compositionWidth={W} compositionHeight={H} style={{ width: "100%", height: "100%" }} controls loop autoPlay initiallyMuted acknowledgeRemotionLicense /></div></div>
           <p className="meta">{template(p.template).name} · {totalSeconds(plan).toFixed(1)}s · preview</p>
         </> : <div className="generating" role="status">
-          <p className="kicker">Step 3 of 4</p>
+          <p className="kicker">Step 4 of 5</p>
           <h2>{job?.error ? "Generation stopped" : "Generating your video"}</h2>
           {job && <Elapsed since={job.startedAt} until={job.finishedAt} />}
           <ol className="stages">
@@ -118,7 +118,7 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
       </main>
 
       <aside className="panel">
-        <p className="kicker">Step 4 of 4</p>
+        <p className="kicker">Step 5 of 5</p>
         <h2>Review</h2>
         {it && <p className="note">Iteration {it.n}{it.byAgent ? " by the agent" : ""} · generated in {secs(it.seconds)}</p>}
         {it?.note && <p className="agent-note">{it.note}</p>}
