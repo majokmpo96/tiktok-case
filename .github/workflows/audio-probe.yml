@@ -1,0 +1,22 @@
+# Tries the Gemini key's music (Lyria) and voice (TTS) models once and keeps what they return on the media-debug branch.
+name: Probe audio models
+on: { workflow_dispatch: {} }
+permissions: { contents: write }
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npm ci
+      - run: npx tsx server/probe/audio.ts
+        env: { GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }}", OUT: "${{ runner.temp }}/probe/audio-probe" }
+      - if: always()
+        run: |
+          D="${{ runner.temp }}/probe"; [ -d "$D" ] || exit 0
+          cd "$D" && git init -q -b media-debug && git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Audio probe ${{ github.run_id }}" || exit 0
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" media-debug
