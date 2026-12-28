@@ -1,5 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
@@ -24,6 +24,7 @@ import { PhotoFailed, geminiKey, photosFor } from "./photos";
 import { paletteOf } from "./palette";
 import { runQa } from "./qa";
 import { prepare, render, storyboard } from "./render";
+import { makeCancelSignal } from "@remotion/renderer";
 import { SAMPLE_FILES, samplePlan } from "./sample";
 import { DAMAGES, damage, type Damage } from "./simulate";
 
@@ -111,7 +112,9 @@ const withUrl = (a: Asset) => ({ ...a, url: `/files/${a.master}` });
 /* ---------- Helpers ---------- */
 const now = () => new Date().toISOString();
 const find = (raw: unknown) => { const id = String(raw); const p = db.projects.find((x) => x.id === id); if (!p) throw new Gone("This video is no longer on the server."); return p; };
-const busy = (p: Project) => (p.job && !p.job.finishedAt) || p.versions.some((v) => v.stage !== "done" && v.stage !== "error");
+const inFlight = (v: Version) => v.stage !== "done" && v.stage !== "error";
+// A render made ahead in the background never blocks the person: it is dropped when they change anything.
+const busy = (p: Project) => (p.job && !p.job.finishedAt) || p.versions.some((v) => inFlight(v) && !v.ahead);
 const same = (a: Plan | null, b: Plan | null) => JSON.stringify(a) === JSON.stringify(b);
 const screens = (p: Project) => Object.values(p.assets);
 const blank = (name: string, template: TemplateId, accent?: string | null): Plan => ({
@@ -202,6 +205,7 @@ app.patch("/api/projects/:id", async (q, r) => {
   const p = find(q.params.id);
   const body = z.strictObject({ name: z.string().trim().min(1).max(60).optional(), template: z.enum(TEMPLATE_IDS).optional(), brief: z.string().max(2000).optional(), seconds: z.number().int().min(15).max(20).optional(), effect: z.enum(EFFECTS).optional() }).parse(q.body);
   if (busy(p)) throw new BadInput("Wait for the current job to finish.");
+  dropAhead(p);
   if (body.name) p.name = body.name;
   if (body.brief !== undefined) { p.brief = body.brief.trim(); if (p.plan) p.plan = { ...p.plan, brief: p.brief }; }
   if (body.seconds !== undefined) { p.seconds = body.seconds; if (p.plan) p.plan = { ...p.plan, seconds: body.seconds }; }
@@ -241,6 +245,7 @@ app.post("/api/projects/:id/assets", upload.array("files", LIMITS.files), async 
 app.delete("/api/projects/:id/assets/:aid", async (q, r) => {
   const p = find(q.params.id);
   if (busy(p)) throw new BadInput("Wait for the current job to finish.");
+  dropAhead(p);
   const aid = String(q.params.aid);
   delete p.assets[aid];
   if (p.plan) {
@@ -271,7 +276,10 @@ app.delete("/api/projects/:id/guidelines", async (q, r) => { const p = find(q.pa
 app.put("/api/projects/:id/plan", async (q, r) => {
   const p = find(q.params.id);
   if (p.job && !p.job.finishedAt) throw new BadInput("The agent is writing. Wait for it to finish.");
-  p.plan = checkPlan(p, q.body); await touch(p); r.json({ ok: true });
+  const next = checkPlan(p, q.body), changed = !same(p.plan, next);
+  p.plan = next;
+  if (changed) { dropAhead(p); renderAheadSoon(p); }
+  await touch(p); r.json({ ok: true });
 });
 
 /** Everyday template with realistic hands: one Gemini photo per moment. On failure, illustrated hands. */
@@ -329,6 +337,7 @@ app.post("/api/projects/:id/generate", async (q, r) => {
   const { request } = z.strictObject({ request: z.string().trim().max(500).default("") }).parse(q.body ?? {});
   if (!p.plan || !screens(p).length) throw new BadInput("Upload at least one screen first.");
   if (busy(p)) throw new BadInput("Wait for the current job to finish.");
+  dropAhead(p);
   const started = Date.now(), job: Job = (p.job = { kind: "generate", startedAt: now(), log: [] });
   const record = async (draft: Plan, byAgent: boolean, note?: string) => {
     const say = (text: string) => job.log.push({ kind: "info", text });
@@ -366,13 +375,61 @@ app.post("/api/projects/:id/generate", async (q, r) => {
       : e instanceof Anthropic.APIConnectionError ? "The Claude API couldn't be reached. Check the server's network access."
       : "The agent stopped unexpectedly. Your ad wasn't changed.";
     job.log.push({ kind: "error", text: job.error });
-  } finally { job.finishedAt = now(); await touch(p); }
+  } finally {
+    job.finishedAt = now(); await touch(p);
+    if (!job.error) renderAhead(p).catch(console.error);
+  }
 });
 
 /* ---------- Design audit and export: render, then compare the video with the uploads ---------- */
 let queue: Promise<unknown> = Promise.resolve();
+const stops = new Map<string, () => void>();
+
+/** Drops background renders the person no longer needs: all of them, or all but the one for `keep`. */
+function dropAhead(p: Project, keep: Plan | null = null) {
+  for (const v of p.versions.filter((x) => x.ahead && inFlight(x) && !(keep && same(x.plan, keep)))) {
+    stops.get(v.id)?.();
+    p.versions = p.versions.filter((x) => x !== v);
+  }
+}
+
+/**
+ * Renders and audits the current plan in the background as soon as it is ready, so Design audit and export are
+ * instant when nothing changed. One at a time, after anything the person asked for.
+ */
+async function renderAhead(p: Project) {
+  if (!p.plan?.steps.length || busy(p) || !Object.keys(p.assets).length) return;
+  let plan: Plan;
+  try {
+    if (!audioReady(p.plan)) {
+      // Only a complete soundtrack is kept; if it can't be made now, the render waits for the person to ask.
+      const was = p.plan, next = await withAudio(was, (t) => console.log(`[${p.id}] ${t}`));
+      if (!audioReady(next) || p.plan !== was) return;
+      p.plan = next;
+    }
+    if (busy(p)) return;
+    plan = checkPlan(p, p.plan);
+  } catch { return; }
+  if (p.versions.some((v) => !v.simulate && same(v.plan, plan) && (inFlight(v) || v.stage === "done"))) return;
+  dropAhead(p, plan);
+  const n = (p.versions[0]?.n ?? 0) + 1;
+  const v: Version = { id: `${p.id}-v${n}-${Date.now().toString(36)}`, n, iteration: p.iterations.length, createdAt: now(), plan, purpose: "audit", simulate: null, stage: "queued", progress: 0, approved: false, ahead: true };
+  p.versions.unshift(v);
+  queue = queue.then(() => produce(p, v, structuredClone(p.assets)));
+  await touch(p);
+}
+const later = new Map<string, NodeJS.Timeout>();
+/** After hand edits, wait for the person to pause before rendering ahead. */
+function renderAheadSoon(p: Project, ms = 5000) {
+  clearTimeout(later.get(p.id));
+  later.set(p.id, setTimeout(() => { later.delete(p.id); renderAhead(p).catch(console.error); }, ms));
+}
+
 async function produce(p: Project, v: Version, assets: Record<string, Asset>) {
+  // Dropped while it waited its turn.
+  if (!p.versions.includes(v)) return;
   const started = Date.now();
+  const cancel = makeCancelSignal(); stops.set(v.id, cancel.cancel);
   try {
     const dir = `versions/${v.id}`;
     await mkdir(abs(dir), { recursive: true });
@@ -382,7 +439,7 @@ async function produce(p: Project, v: Version, assets: Record<string, Asset>) {
     if (swap) v.damaged = swap.what;
     // The audit is never told about the damage: it only gets the MP4 and the original uploads.
     const t0 = Date.now();
-    await render({ plan: v.plan, assets: urlsFor(assets, swap), files, stock: STOCK }, `${dir}/ad.mp4`, (n) => { v.progress = n; });
+    await render({ plan: v.plan, assets: urlsFor(assets, swap), files, stock: STOCK }, `${dir}/ad.mp4`, (n) => { v.progress = n; }, cancel.cancelSignal);
     const t1 = Date.now();
     v.stage = "checking";
     v.report = await runQa(abs(`${dir}/ad.mp4`), v.plan, assets, dir);
@@ -390,6 +447,7 @@ async function produce(p: Project, v: Version, assets: Record<string, Asset>) {
     v.file = `${dir}/ad.mp4`;
     v.stage = "done";
   } catch (e) {
+    if (!p.versions.includes(v)) { stops.delete(v.id); await rm(abs(`versions/${v.id}`), { recursive: true, force: true }); return; }
     console.error(e);
     v.stage = "error";
     const msg = e instanceof Error ? e.message : String(e);
@@ -409,8 +467,10 @@ app.post("/api/projects/:id/audio", async (q, r) => {
   if (!p.plan || !p.plan.steps.length) throw new BadInput("Generate the video first.");
   if (busy(p)) throw new BadInput("Wait for the current job to finish.");
   const notes: string[] = [];
+  dropAhead(p);
   p.plan = await withAudio({ ...p.plan, audio: { ...p.plan.audio, music, voice } }, (t) => notes.push(t));
   await touch(p);
+  renderAheadSoon(p, 1500);
   const failed = notes.find((n) => n.startsWith("No audio:"));
   r.json({ ...view(p), audioNote: failed ?? null });
 });
@@ -419,16 +479,31 @@ app.post("/api/projects/:id/render", async (q, r) => {
   const p = find(q.params.id);
   const { purpose, simulate } = z.strictObject({ purpose: z.enum(["audit", "export"]), simulate: z.enum(DAMAGES).nullable().default(null) }).parse(q.body ?? {});
   if (!p.plan || !p.plan.steps.length) throw new BadInput("Generate the video first.");
+  // A render of this exact plan that is still running is picked up, not refused.
+  if (!simulate && audioReady(p.plan)) {
+    const current = checkPlan(p, p.plan), running = p.versions.find((v) => inFlight(v) && !v.simulate && same(v.plan, current));
+    if (running) {
+      if (running.ahead) {
+        const last = p.iterations.at(-1);
+        if (!last || !same(last.plan, current)) p.iterations.push({ n: p.iterations.length + 1, at: now(), kind: "edit", plan: current, seconds: 0, byAgent: false });
+        running.ahead = false; running.iteration = p.iterations.length;
+      }
+      await touch(p); r.json({ id: running.id, reused: true }); return;
+    }
+  }
   if (busy(p)) throw new BadInput("Wait for the current job to finish.");
+  clearTimeout(later.get(p.id)); later.delete(p.id);
   // Copy edited by hand since the audio was made gets its voiceover made again (cached lines come back at once).
   if (!audioReady(p.plan)) { p.plan = await withAudio(p.plan, (t) => console.log(`[${p.id}] ${t}`)); await touch(p); }
   const plan = checkPlan(p, p.plan);
-  // Export reuses an audited render of exactly this plan.
-  const ready = !simulate && p.versions.find((v) => same(v.plan, plan) && cleared(v));
-  if (purpose === "export" && ready) { r.json({ id: ready.id, reused: true }); return; }
+  // A render of exactly this plan, made ahead or asked for earlier, is used as it is, finished or still running:
+  // the audit shows its result, and export uses it once it has passed.
   // Manual edits since the last iteration become an iteration of their own.
   const last = p.iterations.at(-1);
   if (!last || !same(last.plan, plan)) p.iterations.push({ n: p.iterations.length + 1, at: now(), kind: "edit", plan, seconds: 0, byAgent: false });
+  const ready = !simulate && p.versions.find((v) => same(v.plan, plan) && !v.simulate && (inFlight(v) || cleared(v) || (purpose === "audit" && v.stage === "done")));
+  if (ready) { if (ready.ahead) { ready.ahead = false; ready.iteration = p.iterations.length; } await touch(p); r.json({ id: ready.id, reused: true }); return; }
+  dropAhead(p);
   const n = (p.versions[0]?.n ?? 0) + 1;
   const v: Version = { id: `${p.id}-v${n}-${Date.now().toString(36)}`, n, iteration: p.iterations.length, createdAt: now(), plan, purpose: simulate ? "simulation" : purpose, simulate, stage: "queued", progress: 0, approved: false };
   p.versions.unshift(v);

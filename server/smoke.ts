@@ -160,7 +160,10 @@ if (process.env.EXPECT_PHOTOS !== "0") {
   assert.ok(c.lines.every((l: any, i: number) => l.scene === i && /^audio\/voice-creator-/.test(l.file)));
   assert.equal(g.plan.audio.lines.length, 0, "no stock voice is needed");
   assert.ok(c.lines[0].lead > 1, `her hook starts after the pause (${c.lines[0].lead})`);
-  const { id: rv } = await send("POST", `${R}/render`, { purpose: "audit" });
+  // The finished plan starts rendering ahead on its own; the audit picks that render up instead of starting another.
+  const pre = await wait("a render ahead", 30, async () => (await get(R)).versions.find((x: any) => x.ahead));
+  const { id: rv, reused } = await send("POST", `${R}/render`, { purpose: "audit" });
+  assert.ok(reused && rv === pre.id, "the audit uses the render made ahead");
   const done = await wait("the creator review audit", 420, async () => { const x = (await get(R)).versions.find((y: any) => y.id === rv); return (x.stage === "done" || x.stage === "error") && x; });
   assert.equal(done.stage, "done", done.error); assert.equal(done.report.status, "pass", JSON.stringify(done.report.findings));
   assert.ok(!done.report.checkpoints.some((k: any) => k.label === "Hook"), "the creator hook shows no screen to check");
@@ -172,6 +175,8 @@ if (process.env.EXPECT_PHOTOS !== "0") {
   const g2 = await wait("the propped-up creator review", 300, async () => { const x = await get(R); return x.job?.finishedAt && x.job.startedAt !== g.job.startedAt && x; });
   assert.equal(g2.job.error, undefined, g2.job.error); assert.ok(propped, "the take opens with the phone being propped up");
   const { id: rs } = await send("POST", `${R}/render`, { purpose: "audit" });
+  const { id: re, reused: again } = await send("POST", `${R}/render`, { purpose: "export" });
+  assert.ok(again && re === rs, "export of the same plan uses the same render, even while it runs");
   const shook = await wait("the shaken creator review", 420, async () => { const x = (await get(R)).versions.find((y: any) => y.id === rs); return (x.stage === "done" || x.stage === "error") && x; });
   assert.equal(shook.stage, "done", shook.error); assert.equal(shook.report.status, "pass", JSON.stringify(shook.report.findings));
   console.log("Gen Z shake audited", secs());

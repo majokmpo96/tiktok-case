@@ -115,8 +115,10 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
   const [shown, setShown] = useState<string | null>(null);
   const [sim, setSim] = useState("price");
   const job = p.job, generating = !!job && !job.finishedAt;
-  const latest = p.versions[0], working = generating || running(latest);
-  const v = p.versions.find((x) => x.id === shown) ?? latest;
+  // Renders made ahead in the background stay out of sight until the person asks for an audit or export.
+  const mine = p.versions.filter((x) => !x.ahead), pre = p.versions.find((x) => x.ahead);
+  const latest = mine[0], working = generating || running(latest);
+  const v = mine.find((x) => x.id === shown) ?? latest;
   const it = p.iterations.at(-1);
   const valid = plan && planSchema.safeParse(plan).success && plan.steps.length > 0 && plan.steps.every((s) => p.assets[s.assetId]);
   const inputProps = useMemo(() => ({ plan: plan!, assets: Object.fromEntries(Object.values(p.assets).map((a) => [a.id, { ...a, url: file(a.master) }])), stock: p.stock }), [plan, p.assets, p.stock]);
@@ -173,9 +175,10 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
         </div>
 
         {latest && running(latest) && <Progress v={latest} />}
+        {!working && pre && <p className="note ahead">{running(pre) ? `Rendering ahead in the background · ${pre.stage === "rendering" ? `${Math.round(pre.progress * 100)}%` : pre.stage === "checking" ? "checking" : "waiting"}. The audit and export will be ready sooner; editing starts it again.` : pre.stage === "done" ? "Rendered ahead: the design audit and export are ready." : null}</p>}
         {v && !running(v) && ((v.purpose === "export" || v.id === exporting) && cleared(v) ? <Publish p={p} v={v} setProject={setProject} fail={fail} /> : <Audit p={p} v={v} onApprove={() => api<ProjectView>(`/api/projects/${p.id}/versions/${v.id}/approve`, { method: "POST" }).then(setProject).catch(fail)} />)}
         {v && !running(v) && v.purpose !== "export" && v.id !== exporting && cleared(v) && <button className="btn" onClick={() => renderAs("export")}>Export this version</button>}
-        {p.versions.length > 1 && <div className="tabs" aria-label="Versions">{p.versions.map((x) => <button key={x.id} aria-pressed={x.id === v?.id} onClick={() => setShown(x.id)}><i className={x.stage === "error" ? "fail" : x.report?.status ?? ""} />v{x.n}{x.simulate ? " test" : ""}</button>)}</div>}
+        {mine.length > 1 && <div className="tabs" aria-label="Versions">{mine.map((x) => <button key={x.id} aria-pressed={x.id === v?.id} onClick={() => setShown(x.id)}><i className={x.stage === "error" ? "fail" : x.report?.status ?? ""} />v{x.n}{x.simulate ? " test" : ""}</button>)}</div>}
 
         {valid && <SoundPanel p={p} plan={plan!} working={working} setProject={setProject} fail={fail} flush={flush} />}
 

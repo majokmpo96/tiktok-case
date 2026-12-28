@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import { bundle } from "@remotion/bundler";
-import { openBrowser, renderMedia, renderStill, selectComposition } from "@remotion/renderer";
+import { openBrowser, renderMedia, renderStill, selectComposition, type CancelSignal } from "@remotion/renderer";
 import { scenes, stepBeats } from "../src/timeline";
 import type { AdProps } from "../src/video/Ad";
 import { abs } from "./media";
@@ -47,17 +47,17 @@ let site: Promise<string> | null = null;
 const prebuilt = process.env.REMOTION_BUNDLE && existsSync(path.join(process.env.REMOTION_BUNDLE, "index.html")) ? path.resolve(process.env.REMOTION_BUNDLE) : null;
 export const prepare = () => (site ??= prebuilt ? Promise.resolve(prebuilt) : bundle({ entryPoint: path.resolve("src/video/index.tsx") }));
 
-export async function render(props: AdProps, out: string, onProgress: (p: number) => void) {
+export async function render(props: AdProps, out: string, onProgress: (p: number) => void, cancelSignal?: CancelSignal) {
   const serveUrl = await prepare();
   const composition = await selectComposition({ serveUrl, id: "ad", inputProps: props, browserExecutable });
   const go = (concurrency: number | "100%") => renderMedia({
     serveUrl, composition, inputProps: props, browserExecutable, codec: "h264", crf: 16, colorSpace: "bt709", imageFormat: "jpeg", jpegQuality: 100, x264Preset: "veryfast",
     offthreadVideoCacheSizeInBytes: CACHE, timeoutInMilliseconds: 120_000,
-    muted: false, concurrency, outputLocation: abs(out), onProgress: ({ progress }) => onProgress(progress),
+    muted: false, concurrency, outputLocation: abs(out), onProgress: ({ progress }) => onProgress(progress), cancelSignal,
   });
   try { await go(TABS); }
   catch (e) {
-    if (TABS === 1) throw e;
+    if (TABS === 1 || /cancel/i.test(String((e as Error)?.message))) throw e;
     // A tab that ran out of memory or time: once more, one tab at a time.
     console.error("Render failed, trying again with one tab:", (e as Error)?.message?.split("\n")[0]);
     onProgress(0);

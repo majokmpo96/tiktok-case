@@ -10,6 +10,8 @@ export type Version = {
   simulate: string | null; damaged?: string;
   stage: "queued" | "rendering" | "checking" | "done" | "error"; progress: number;
   startedAt?: string; seconds?: number; report?: Report; file?: string; error?: string; approved: boolean; exportedAt?: string;
+  /** Rendered ahead in the background, before anyone asked: shown only once the person asks for an audit or export. */
+  ahead?: boolean;
 };
 /** One step on the way to the final video: a generation, a change request or manual edits. */
 export type Iteration = { n: number; at: string; kind: "generated" | "changes" | "edit"; request?: string; plan: Plan; seconds: number; byAgent: boolean; note?: string };
