@@ -1,48 +1,48 @@
 {
- "photos": [
-  {
-   "file": "photos/e54934989ea6834f9805.jpg",
-   "screen": {
-    "x": 310,
-    "y": 520,
-    "w": 459,
-    "h": 1033
-   }
-  },
-  {
-   "file": "photos/28807589ea253d7b1d93.jpg",
-   "screen": {
-    "x": 310,
-    "y": 538,
-    "w": 461,
-    "h": 999
-   }
-  },
-  {
-   "file": "photos/3d572f1a80c68f9a5308.jpg",
-   "screen": {
-    "x": 322,
-    "y": 562,
-    "w": 435,
-    "h": 951
-   }
-  },
-  {
-   "file": "photos/f427b45c55c919e48690.jpg",
-   "screen": {
-    "x": 309,
-    "y": 523,
-    "w": 460,
-    "h": 1027
-   }
-  }
- ],
- "story": [
-  {
-   "file": "photos/1c5c190db77cfdc6f0ce.jpg"
-  },
-  {
-   "file": "photos/500e9e00f04f059ddbb8.jpg"
-  }
- ]
+  "photos": [
+    {
+      "file": "photos/photo-cafe.jpg",
+      "screen": {
+        "x": 302,
+        "y": 397,
+        "w": 474,
+        "h": 1066
+      }
+    },
+    {
+      "file": "photos/photo-room.jpg",
+      "screen": {
+        "x": 326,
+        "y": 446,
+        "w": 429,
+        "h": 940
+      }
+    },
+    {
+      "file": "photos/photo-cafe-close.jpg",
+      "screen": {
+        "x": 277,
+        "y": 372,
+        "w": 521,
+        "h": 1173
+      }
+    },
+    {
+      "file": "photos/photo-room-reward.jpg",
+      "screen": {
+        "x": 307,
+        "y": 439,
+        "w": 463,
+        "h": 1015
+      }
+    }
+  ],
+  "story": [
+    {
+      "file": "photos/story-1.mp4"
+    },
+    {
+      "file": "photos/story-2.mp4"
+    }
+  ]
 }

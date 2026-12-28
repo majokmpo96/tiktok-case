@@ -1,3 +1,11 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
-export default defineConfig({ plugins: [react()], server: { proxy: { "/api": "http://localhost:4300", "/files": "http://localhost:4300" } } });
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    host: "0.0.0.0",
+    port: 3000,
+    allowedHosts: true,
+    proxy: { "/api": "http://localhost:3000", "/files": "http://localhost:3000" },
+  },
+});

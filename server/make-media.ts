@@ -43,8 +43,7 @@ for (const [name, aspect, prompt, shape] of stills) {
 }
 
 // The story sample: Veo clips of the problem, then phone photos whose green screens take the real UI.
-// STORY=1 makes only the story sample again, for example once the key has Veo.
-if (!existsSync(path.join(out, "sample.json")) || force || process.env.STORY === "1") {
+if (!existsSync(path.join(out, "sample.json")) || force) {
   const fake = ["a", "b", "c", "d"].map((id) => ({ id, suggestedTap: null })) as unknown as Parameters<typeof samplePlan>[0];
   const plan = { ...samplePlan(fake, "everyday"), hands: "photo" as const };
   if (process.env.PHOTO_REJECTS) await mkdir(process.env.PHOTO_REJECTS, { recursive: true });

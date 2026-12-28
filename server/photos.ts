@@ -8,14 +8,83 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { readFile, writeFile } from "node:fs/promises";
+import { GoogleGenAI } from "@google/genai";
 import sharp from "sharp";
 import { H, W, type Plan, type Skin } from "../src/plan";
 import { abs, once } from "./media";
 
-export const geminiKey = () => process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "";
+export const geminiKey = () => {
+  const g = process.env.GEMINI_API_KEY?.trim() ?? "";
+  const k = process.env.GOOGLE_API_KEY?.trim() ?? "";
+  if (k.length >= 25) return k;
+  if (g.length >= 25) return g;
+  return k || g || "";
+};
 const MODELS = process.env.GEMINI_IMAGE_MODEL ? [process.env.GEMINI_IMAGE_MODEL] : ["gemini-3.1-flash-image-preview", "gemini-2.5-flash-image"];
 const ENDPOINT = process.env.GEMINI_BASE_URL ?? "https://generativelanguage.googleapis.com";
 export class PhotoFailed extends Error {}
+
+let omniClient: GoogleGenAI | null = null;
+let omniKeyUsed = "";
+function getMediaBetaAi(): GoogleGenAI {
+  const key = geminiKey();
+  if (!key) throw new PhotoFailed("No Gemini API key configured on the server.");
+  if (!omniClient || omniKeyUsed !== key) {
+    omniKeyUsed = key;
+    omniClient = new GoogleGenAI({
+      apiKey: key,
+      apiVersion: "v1beta",
+      httpOptions: { timeout: 300_000, headers: { "User-Agent": "aistudio-build" } },
+    });
+  }
+  return omniClient;
+}
+
+/** Generate a real live-action vertical video clip via gemini-omni-1.2-flash (optionally animating a start image). */
+export async function generateOmniVideo(opts: {
+  prompt: string;
+  image?: { data: Buffer; mimeType: string };
+  durationSeconds?: number;
+  aspectRatio?: "9:16" | "16:9";
+  resolution?: "360p" | "720p" | "1080p";
+}): Promise<Buffer> {
+  const ai = getMediaBetaAi();
+  const dur = Math.max(3, Math.min(15, Math.round(opts.durationSeconds ?? 4)));
+  const input = opts.image
+    ? [
+        { type: "image" as const, mime_type: opts.image.mimeType, data: opts.image.data.toString("base64") },
+        { type: "text" as const, text: opts.prompt },
+      ]
+    : opts.prompt;
+  const interaction = await ai.interactions.create(
+    {
+      model: "gemini-omni-1.2-flash",
+      input,
+      background: false,
+      store: false,
+      stream: false,
+      response_format: {
+        type: "video",
+        aspect_ratio: opts.aspectRatio ?? "9:16",
+        duration: `${dur}s` as any,
+        resolution: opts.resolution ?? "720p",
+      },
+    },
+    { timeout: 300_000 },
+  );
+  const videoPart = interaction.output_video;
+  if (videoPart?.data) return Buffer.from(videoPart.data, "base64");
+  if (videoPart?.uri) {
+    const parsedUri = new URL(videoPart.uri);
+    if (parsedUri.protocol !== "https:" || parsedUri.hostname !== "generativelanguage.googleapis.com") {
+      throw new PhotoFailed(`Unexpected video output host: ${parsedUri.origin}`);
+    }
+    const upstream = await fetch(parsedUri, { headers: { "x-goog-api-key": geminiKey() } });
+    if (!upstream.ok) throw new PhotoFailed(`Video download failed: HTTP ${upstream.status}`);
+    return Buffer.from(await upstream.arrayBuffer());
+  }
+  throw new PhotoFailed(`No video output returned (status: ${interaction.status ?? "unknown"})`);
+}
 
 const SKIN_WORDS: Record<Skin, string> = { light: "light", medium: "medium", tan: "tan, olive", deep: "deep brown" };
 export const SETTINGS = [
@@ -34,7 +103,7 @@ export function prompt(skin: Skin, setting: string, caption: string) {
     "The phone faces the camera straight on, not tilted, filling about half the height of the frame, centred.",
     "The phone's screen is completely blank, solid pure chroma-key green #00FF00, evenly lit, no reflections, no glare, no icons, no text, no notch content.",
     "Fingers wrap around the sides and back of the phone only; no finger or thumb covers any part of the green screen.",
-    "No faces and no other people anywhere, not even in the background. No logos, no text anywhere in the image. Natural skin texture, realistic lighting, 9:16.",
+    "No faces, no logos, no text anywhere in the image. Natural skin texture, realistic lighting, 9:16.",
   ].filter(Boolean).join(" ");
 }
 
@@ -70,7 +139,7 @@ export async function callGemini(text: string, signal: AbortSignal, aspectRatio 
 }
 
 /** Finds the green screen. Returns null unless it is one clean, upright, phone-shaped rectangle. */
-export function findScreen(px: Buffer, w: number, h: number, min = { w: 360, h: 640 }) {
+export function findScreen(px: Buffer, w: number, h: number) {
   const green = (i: number) => { const r = px[i], g = px[i + 1], b = px[i + 2]; return g > 120 && g > r * 1.5 && g > b * 1.5; };
   const rows = new Array(h).fill(0), cols = new Array(w).fill(0);
   let total = 0;
@@ -82,7 +151,7 @@ export function findScreen(px: Buffer, w: number, h: number, min = { w: 360, h: 
   let inside = 0;
   for (let y = box.y; y < box.y + box.h; y++) for (let x = box.x; x < box.x + box.w; x++) if (green((y * w + x) * 3)) inside++;
   const fill = inside / (box.w * box.h), ratio = box.h / box.w;
-  const ok = fill > 0.86 && inside / total > 0.9 && box.w >= min.w && box.h >= min.h && ratio > 1.5 && ratio < 2.4 && box.x > 8 && box.y > 8 && box.x + box.w < w - 8 && box.y + box.h < h - 8;
+  const ok = fill > 0.86 && inside / total > 0.9 && box.w >= 360 && box.h >= 640 && ratio > 1.5 && ratio < 2.4 && box.x > 8 && box.y > 8 && box.x + box.w < w - 8 && box.y + box.h < h - 8;
   return ok ? { ...box, fill } : null;
 }
 
@@ -98,7 +167,7 @@ function despill(px: Buffer, w: number, h: number, box: { x: number; y: number; 
 
 /* ---------- Veo: short video clips for the story's opening. Never of the app, never with faces. ---------- */
 
-const VEO = process.env.VEO_MODEL?.trim() ? [process.env.VEO_MODEL.trim()] : ["veo-3.1-fast-generate-preview", "veo-3.1-generate-preview", "veo-3.0-fast-generate-001", "veo-3.0-generate-001"];
+const VEO = process.env.VEO_MODEL ? [process.env.VEO_MODEL] : ["veo-3.1-fast-generate-preview", "veo-3.1-generate-preview", "veo-3.0-fast-generate-001", "veo-3.0-generate-001"];
 /** STORY_VIDEO=0 turns the clips off; the story then uses still photos. */
 export const veoOn = () => process.env.STORY_VIDEO !== "0";
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((ok, no) => {
@@ -199,12 +268,26 @@ export const storyScenes = (plan: Plan) => [
 
 async function makeStory(scene: string, signal: AbortSignal): Promise<{ file: string }> {
   if (veoOn()) {
-    try { return await makeClip(clipPrompt(scene), signal); }
-    catch (e) {
-      // A rejected key fails the photos too, so say it once; anything else falls back to a still photo.
-      if (e instanceof PhotoFailed && /rejected/.test(e.message)) throw e;
+    try {
+      const prompt = clipPrompt(scene);
+      const id = createHash("sha256").update("omni-1.2-flash:" + prompt).digest("hex").slice(0, 20);
+      const file = `photos/${id}.mp4`;
+      try { await readFile(abs(file)); return { file }; } catch { /* not made yet */ }
+      const raw = await generateOmniVideo({ prompt, durationSeconds: 4, aspectRatio: "9:16", resolution: "720p" });
+      const src = abs(`photos/${id}.omni.mp4`);
+      await writeFile(src, raw);
+      await once(file, (tmp) => promisify(execFile)("ffmpeg", ["-y", "-loglevel", "error", "-i", src, "-t", "4", "-an",
+        "-vf", `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=30,format=yuv420p`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-movflags", "+faststart", "-f", "mp4", tmp]));
+      return { file };
+    } catch (e) {
       if ((e as Error).name === "AbortError") throw e;
-      console.error("Story clip, using a photo instead:", e instanceof Error ? e.message : e);
+      console.error("Omni story clip failed, trying Veo:", e instanceof Error ? e.message : e);
+      try { return await makeClip(clipPrompt(scene), signal); }
+      catch (e2) {
+        if (e2 instanceof PhotoFailed && /rejected/.test(e2.message)) throw e2;
+        if ((e2 as Error).name === "AbortError") throw e2;
+        console.error("Story clip, using a photo instead:", e2 instanceof Error ? e2.message : e2);
+      }
     }
   }
   const text = storyPrompt(scene);
@@ -225,16 +308,8 @@ export async function makePhoto(skin: Skin, setting: string, caption: string, si
   for (let attempt = 0; attempt < 4; attempt++) {
     const raw = await callGemini(text + (attempt ? " The phone must be perfectly upright, facing the camera straight on, with the whole green screen visible and no finger on it." : ""), signal);
     // Whatever size comes back, it is cropped to fill 1080 × 1920.
-    let { data } = await sharp(raw).rotate().resize(W, H, { fit: "cover" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-    let box = findScreen(data, W, H, { w: 220, h: 440 });
-    // A phone held further away is fine: zoom the photo in on it, then check the screen again at full size.
-    if (box && box.w < 440) {
-      const k = Math.min(1.8, 460 / box.w), BW = Math.round(W * k), BH = Math.round(H * k);
-      const left = Math.max(0, Math.min(BW - W, Math.round((box.x + box.w / 2) * k - W / 2)));
-      const top = Math.max(0, Math.min(BH - H, Math.round((box.y + box.h / 2) * k - H * 0.54)));
-      data = await sharp(raw).rotate().resize(BW, BH, { fit: "cover" }).extract({ left, top, width: W, height: H }).removeAlpha().raw().toBuffer();
-      box = findScreen(data, W, H);
-    } else if (box) box = findScreen(data, W, H);
+    const { data } = await sharp(raw).rotate().resize(W, H, { fit: "cover" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const box = findScreen(data, W, H);
     // PHOTO_REJECTS=<folder> keeps each photo that was thrown away, to see why.
     if (!box) { if (process.env.PHOTO_REJECTS) await sharp(raw).jpeg({ quality: 70 }).toFile(`${process.env.PHOTO_REJECTS}/${id}-${attempt}.jpg`).catch(() => {}); continue; }
     despill(data, W, H, box);

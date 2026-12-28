@@ -7,8 +7,22 @@ import { scenes, stepBeats } from "../src/timeline";
 import type { AdProps } from "../src/video/Ad";
 import { abs } from "./media";
 
-const preinstalled = "/opt/pw-browsers/chromium_headless_shell";
-const browserExecutable = process.env.BROWSER_EXECUTABLE ?? (existsSync(preinstalled) ? preinstalled : null);
+import { readdirSync } from "node:fs";
+const findPreinstalledBrowser = () => {
+  const opt = "/opt/pw-browsers/chromium_headless_shell";
+  if (existsSync(opt)) return opt;
+  const pwRoot = "/ms-playwright";
+  if (existsSync(pwRoot)) {
+    for (const d of readdirSync(pwRoot)) {
+      if (d.startsWith("chromium_headless_shell-")) {
+        const bin = path.join(pwRoot, d, "chrome-headless-shell-linux64", "chrome-headless-shell");
+        if (existsSync(bin)) return bin;
+      }
+    }
+  }
+  return null;
+};
+const browserExecutable = process.env.BROWSER_EXECUTABLE ?? findPreinstalledBrowser();
 let site: Promise<string> | null = null;
 // Images bundle the video code when they are built (server/bundle.ts). Elsewhere it is bundled on first use.
 const prebuilt = process.env.REMOTION_BUNDLE && existsSync(path.join(process.env.REMOTION_BUNDLE, "index.html")) ? path.resolve(process.env.REMOTION_BUNDLE) : null;

@@ -3,7 +3,6 @@ import React from "react";
 import type { Home as HomeData } from "../state";
 import { TEMPLATES, template } from "../templates";
 import { go, secs, when } from "./api";
-import { Preview } from "./Preview";
 
 const STEPS = [
   ["Choose a format", "How-to tutorial, creator review or problem-to-solution story."],
@@ -31,7 +30,7 @@ export function Home({ home }: { home: HomeData | null }) {
           </div>
           <p className="note">15 to 20 seconds · 1080 × 1920 · ready for vertical feeds</p>
         </div>
-        <div className="hero-phone"><Preview home={home} id={home?.previews.includes("everyday") ? "everyday" : "in-use"} controls={false} /></div>
+        <div className="hero-phone"><video src="/previews/home.mp4" poster="/previews/home.jpg" autoPlay muted loop playsInline preload="auto" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} /></div>
       </section>
 
       <section className="band">

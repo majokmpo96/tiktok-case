@@ -26,7 +26,7 @@ import { DAMAGES, damage, type Damage } from "./simulate";
 
 // Hosted copies set REQUIRE_PASSWORD, so one can never go online open to anyone.
 if (process.env.REQUIRE_PASSWORD && !process.env.APP_PASSWORD) { console.error("Set APP_PASSWORD before putting this app online."); process.exit(1); }
-const PORT = Number(process.env.PORT ?? 4300);
+const PORT = Number(process.env.PORT ?? 3000);
 await mkdir(DATA, { recursive: true });
 
 type Saved = { projects: Project[]; integration: Integration };
@@ -432,6 +432,6 @@ app.use((e: any, _q: Request, r: Response, _n: NextFunction) => {
   console.error(e);
   r.status(500).json({ error: "Something went wrong on the server." });
 });
-app.listen(PORT, () => console.log(`http://localhost:${PORT}`));
+app.listen(PORT, "0.0.0.0", () => console.log(`http://0.0.0.0:${PORT}`));
 prepare().catch(console.error);
 loadSample().catch(console.error);

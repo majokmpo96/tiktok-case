@@ -33,7 +33,7 @@ export function Templates({ home, fail }: { home: Home | null; fail: (e: unknown
           );
         })}
       </div>
-      <p className="note center">Previews use Reloop, a fictional app. Your screens replace it in the next step. The story format\u2019s scenes are made with Veo and Gemini and contain no app UI.</p>
+      <p className="note center">Previews use Reloop, a fictional app, as a style reference only. Every generated video is built from scratch with your screens and must pass the design audit before export.</p>
     </div>
   );
 }
