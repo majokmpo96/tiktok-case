@@ -1,4 +1,4 @@
-# Makes one voiceover line per voice with the app's code and checks, by transcribing it, that only the line is read.
+# Makes the music bed for each mood with the app's code and listens for any voice in it.
 name: Probe audio models
 on: { workflow_dispatch: {} }
 permissions: { contents: write }

@@ -99,7 +99,7 @@ export async function line(voice: string, text: string, signal: AbortSignal) {
 }
 
 /** An instrumental bed a little longer than the ad, faded out at its end. */
-async function bed(mood: string, template: string, length: number, signal: AbortSignal) {
+export async function bed(mood: string, template: string, length: number, signal: AbortSignal) {
   const want = Math.ceil(length) + 1;
   const file = `audio/music-${mood}-${hash("m1", MOOD[mood], template, String(want))}.mp3`;
   await once(file, async (tmp) => {
