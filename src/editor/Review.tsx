@@ -68,7 +68,7 @@ function SoundPanel({ p, plan, working, setProject, fail, flush }: { p: ProjectV
   const autoVoice = own ? "creator" : auto.voice;
   const has = !!plan.audio.bed || plan.audio.lines.length > 0 || (own && voiceOf(plan) === "creator");
   const said = voiceOf(plan) === "creator"
-    ? `her own voice${plan.audio.lines.length ? `, with a similar voice on ${plan.audio.lines.length} line${plan.audio.lines.length > 1 ? "s" : ""} she didn't say on camera` : ""}`
+    ? `the creator's own voice${plan.audio.lines.length ? `, with a similar voice on ${plan.audio.lines.length} line${plan.audio.lines.length > 1 ? "s" : ""} not said on camera` : ""}`
     : voiceOf(plan) ? `${plan.audio.lines.length} voiceover lines` : "no voiceover";
   return <section className="block sound">
     <h3>Music and voiceover</h3>

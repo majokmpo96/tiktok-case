@@ -11,7 +11,8 @@ const AUTO: Record<TemplateId, { music: Mood; voice: Voice }> = {
   everyday: { music: "cinematic", voice: "warm" },
 };
 /** Creator review: lines the creator's own take doesn't cover are read by the closest stock voice (a warm female voice). */
-export const CREATOR_STAND_IN: Voice = "warm";
+/** A similar stock voice for the lines the creator didn't say on camera: a man's for a man, a woman's otherwise. */
+export const standInFor = (p: Plan): Voice => (p.cast?.gender === "man" ? "friendly" : "warm");
 const hasTake = (p: Plan) => p.template === "in-use" && p.creator.lines.length > 0;
 export const musicOf = (p: Plan): Mood | null => (p.audio.music === "off" ? null : p.audio.music === "auto" ? AUTO[p.template].music : p.audio.music);
 /** The voice the video speaks in. In a creator review with a take, Auto (or Creator) is her own voice. */
@@ -22,7 +23,7 @@ export const voiceOf = (p: Plan): Voice | "creator" | null => {
   return v;
 };
 /** The stock voice the server makes lines in: the chosen one, or the creator's stand-in. */
-export const ttsVoiceOf = (p: Plan): Voice | null => { const v = voiceOf(p); return v === "creator" ? CREATOR_STAND_IN : v; };
+export const ttsVoiceOf = (p: Plan): Voice | null => { const v = voiceOf(p); return v === "creator" ? standInFor(p) : v; };
 export const autoOf = (t: TemplateId) => AUTO[t];
 
 /** Text read aloud: emoji, symbols and quote marks out; prices and words stay as written on screen. */

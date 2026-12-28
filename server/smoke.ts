@@ -19,7 +19,7 @@ const wait = async <T,>(what: string, limit: number, f: () => Promise<T | false>
 
 let calls = 0;
 const step = (n: number, caption: string) => ({ screen: `screen_${n}`, caption, tap: `screen_${n}.button`, motion: "zoom", pace: "normal" });
-const draft = (second: string) => ({ hook: "Somewhere in your closet is $45.", steps: [step(1, "Take a few photos"), step(2, second), step(3, "Publish it")], reward: { text: "Sold for $45", subtext: "Zero selling fee", effect: "burst", screen: "screen_4" }, cta: { text: "Clear a hanger. Get paid.", button: "Get Reloop" } });
+const draft = (second: string) => ({ hook: "Somewhere in your closet is $45.", steps: [step(1, "Take a few photos"), step(2, second), step(3, "Publish it")], reward: { text: "Sold for $45", subtext: "Zero selling fee", effect: "burst", screen: "screen_4" }, cta: { text: "Clear a hanger. Get paid.", button: "Get Reloop" }, creator: { gender: "woman", person: "a woman in her thirties who resells the clothes she never wears", place: "her bright bedroom with a clothes rail" } });
 const api = http.createServer((q, r) => { q.resume().on("end", () => {
   calls++;
   const content = calls < 3 ? [{ type: "tool_use", id: `t${calls}`, name: "propose_ad", input: draft(calls === 1 ? "Now only $19" : "Pick your price") }] : [{ type: "text", text: "Done." }];

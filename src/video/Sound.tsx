@@ -9,8 +9,14 @@ import { scenes, totalFrames } from "../timeline";
 
 const LEAD = 5; // frames into a scene before its line starts
 
-export function Soundtrack({ plan, files }: { plan: Plan; files: string }) {
-  const all = scenes(plan), total = totalFrames(plan), stock = ttsVoiceOf(plan), mood = musicOf(plan);
+/**
+ * Where each spoken line plays, in frames. Her own lines start where she says them in the shot and always play to
+ * their end at her own speed, even past the end of their scene: cut or sped up, they would lose words or her lips.
+ * Stock lines wait for the Millennial pause or the phone being propped up, and fit their scene, read a little faster
+ * if they must.
+ */
+export function placeLines(plan: Plan) {
+  const all = scenes(plan), total = totalFrames(plan), stock = ttsVoiceOf(plan);
   // Each scene's line: the creator's own take when there is one for its current text, else the stock voice's clip.
   const said = spoken(plan).flatMap((w) => {
     if (!all[w.scene]) return [];
@@ -19,15 +25,18 @@ export function Soundtrack({ plan, files }: { plan: Plan; files: string }) {
     const made = stock ? plan.audio.lines.find((l) => l.scene === w.scene && l.text === w.text && madeFor(l.file) === stock) : null;
     return made ? [{ ...made, lead: null, own: false }] : [];
   });
-  const lines = said.map((l) => {
-    // Her own lines start where she says them in the shot, in sync with her lips. Stock lines wait for the
-    // Millennial pause or the phone being propped up.
+  return said.map((l) => {
     const s = all[l.scene], lead = l.lead != null ? Math.round(l.lead * FPS) : LEAD + (s.type === "hook" ? pauseOf(plan) : 0), room = Math.max(0.5, (s.frames - lead - 4) / FPS);
-    // A long stock line is read a little faster, never cut mid-word if it fits. Her own lines always play at her
-    // own speed: faster, they would run ahead of her lips.
-    const rate = l.own ? 1 : Math.min(1.3, Math.max(1, l.seconds / room));
-    return { ...l, from: s.from + lead, frames: s.frames - lead, rate, end: s.from + lead + Math.ceil((l.seconds / rate) * FPS) };
+    const rate = l.own ? 1 : Math.min(1.3, Math.max(1, l.seconds / room)), from = s.from + lead;
+    const length = Math.ceil((l.seconds / rate) * FPS);
+    const frames = Math.max(1, Math.min(total - from, l.own ? length + 2 : s.frames - lead));
+    return { ...l, from, frames, rate, end: from + Math.min(length, frames) };
   });
+}
+
+export function Soundtrack({ plan, files }: { plan: Plan; files: string }) {
+  const total = totalFrames(plan), mood = musicOf(plan);
+  const lines = placeLines(plan);
   const talk = lines;
   const duck = (f: number) => {
     let d = 0;

@@ -143,11 +143,22 @@ export async function audioFor(plan: Plan, onStep: (text: string) => void = () =
   const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 150_000);
   try {
     const mood = musicOf(plan), voice = ttsVoiceOf(plan), lines = ttsWanted(plan);
-    const [file, made] = await Promise.all([
-      mood ? bed(mood, plan.template, totalSeconds(plan), ctrl.signal).then((f) => (onStep("Music ready"), f)) : null,
-      Promise.all(lines.map(async (l) => ({ ...l, ...(await line(voice!, l.text, ctrl.signal)) }))).then((x) => (lines.length && onStep("Voiceover ready"), x)),
+    // The music and each voice line are made on their own: one failing never takes the others with it. A voice line
+    // that fails is tried once more.
+    const speak = (l: (typeof lines)[number]) => line(voice!, l.text, ctrl.signal).then((x) => ({ ...l, ...x }));
+    const [music, ...said] = await Promise.allSettled([
+      mood ? bed(mood, plan.template, totalSeconds(plan), ctrl.signal) : Promise.resolve(null),
+      ...lines.map((l) => speak(l).catch((e) => { if ((e as Error).name === "AbortError") throw e; return speak(l); })),
     ]);
-    return planSchema.parse({ ...plan, audio: { ...plan.audio, bed: file, lines: made } });
+    const why = (r: PromiseRejectedResult) => (r.reason instanceof PhotoFailed ? r.reason.message : (r.reason as Error)?.name === "AbortError" ? "it took too long" : "it couldn't be made");
+    const made = said.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+    const missing = said.flatMap((r, i) => (r.status === "rejected" ? [{ text: lines[i].text, why: why(r) }] : []));
+    if (music.status === "fulfilled") { if (mood) onStep("Music ready"); }
+    else onStep(`No music: ${why(music)}`);
+    if (made.length) onStep(`Voiceover ready${missing.length ? ` for ${made.length} of ${lines.length} lines` : ""}`);
+    if (missing.length) onStep(`No voice on ${missing.map((m) => `“${m.text}”`).join(", ")}: ${missing[0].why}`);
+    if (!made.length && lines.length && music.status === "rejected") throw new AudioFailed(why(music));
+    return planSchema.parse({ ...plan, audio: { ...plan.audio, bed: music.status === "fulfilled" ? music.value : null, lines: made } });
   } catch (e) {
     ctrl.abort();
     if (e instanceof PhotoFailed) throw e instanceof AudioFailed ? e : new AudioFailed(e.message);

@@ -123,7 +123,7 @@ const blank = (name: string, template: TemplateId, accent?: string | null): Plan
   brand: { name: name.slice(0, 30), primary: accent ?? "#E8472B", ink: "#161616", stage: "#EDEDED" },
   hook: { text: "Your hook goes here", duration: 3 },
   steps: [], reward: { text: "Done!", subtext: "", effect: "confetti", assetId: null, duration: 3 },
-  cta: { text: "Try it today", button: "Download", color: accent ?? "#E8472B", duration: 3 }, brief: "", seconds: 18, audio: { ...NO_AUDIO }, creator: { ...NO_CREATOR }, effect: "none",
+  cta: { text: "Try it today", button: "Download", color: accent ?? "#E8472B", duration: 3 }, brief: "", seconds: 18, audio: { ...NO_AUDIO }, creator: { ...NO_CREATOR }, cast: null, effect: "none",
 });
 /** Brand colours come only from the person's files: the palette read from screens and guidelines. */
 async function applyPalette(p: Project) {
@@ -137,8 +137,8 @@ const checkPlan = (p: Project, body: unknown): Plan => {
   const parsed = planSchema.parse(body);
   // The person picks the music and voice; the files are only ever the ones the server made.
   const audio = { ...parsed.audio, bed: p.plan?.audio.bed ?? null, lines: p.plan?.audio.lines ?? [] };
-  const creator = p.plan?.creator ?? { ...NO_CREATOR };
-  const plan = { ...parsed, audio, creator, brief: p.brief ?? p.plan?.brief ?? "", seconds: p.seconds ?? p.plan?.seconds ?? 18, effect: p.effect ?? p.plan?.effect ?? "none" };
+  const creator = p.plan?.creator ?? { ...NO_CREATOR }, cast = p.plan?.cast ?? null;
+  const plan = { ...parsed, audio, creator, cast, brief: p.brief ?? p.plan?.brief ?? "", seconds: p.seconds ?? p.plan?.seconds ?? 18, effect: p.effect ?? p.plan?.effect ?? "none" };
   if (plan.template !== p.template) throw new BadInput("Change the template from the template picker.");
   if (p.palette?.length) for (const c of [plan.brand.primary, plan.brand.ink, plan.brand.stage, plan.cta.color]) if (!p.palette.includes(c.toUpperCase())) throw new BadInput("Pick colours from your screens and brand guidelines.");
   for (const id of [...plan.steps.map((s) => s.assetId), plan.reward.assetId]) if (id && !p.assets[id]) throw new BadInput("A step uses a screen that no longer exists.");
@@ -476,8 +476,8 @@ app.post("/api/projects/:id/audio", async (q, r) => {
   p.plan = await tally((p.costs ??= []), () => withAudio(asked, (t) => notes.push(t)));
   await touch(p);
   renderAheadSoon(p, 1500);
-  const failed = notes.find((n) => n.startsWith("No audio:"));
-  r.json({ ...view(p), audioNote: failed ?? null });
+  const failed = notes.filter((n) => /^No (audio|music|voice)/.test(n)).join(" ");
+  r.json({ ...view(p), audioNote: failed || null });
 });
 
 app.post("/api/projects/:id/render", async (q, r) => {

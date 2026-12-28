@@ -27,6 +27,6 @@ export function samplePlan([photo, price, publish, sold]: Asset[], template: Tem
       : [step("s1", photo, c.captions[0], 3.2), step("s2", price, c.captions[1], 3.4), step("s3", publish, c.captions[2], 3.4)],
     reward: { text: c.reward[0], subtext: c.reward[1], effect: "confetti", assetId: sold.id, duration: 3 },
     cta: { text: "What's in your closet?", button: "Get Reloop", color: "#E8472B", duration: 2.8 },
-    brief: SAMPLE_BRIEF, seconds: 18, audio: { ...NO_AUDIO }, creator: { ...NO_CREATOR }, effect: "none",
+    brief: SAMPLE_BRIEF, seconds: 18, audio: { ...NO_AUDIO }, creator: { ...NO_CREATOR }, cast: null, effect: "none",
   };
 }

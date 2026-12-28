@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
-import { H, W, pauseOf, planSchema, type Plan } from "../src/plan";
+import { H, W, pauseOf, planSchema, type Cast, type Plan } from "../src/plan";
 import { spoken } from "../src/sound";
 import { scenes } from "../src/timeline";
 import { genai } from "./audio";
@@ -20,11 +20,15 @@ const HEAR = process.env.GEMINI_TRANSCRIBE_MODEL?.trim() || "gemini-3.5-flash";
 export class CreatorFailed extends PhotoFailed {}
 const hash = (...parts: string[]) => createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 20);
 
-const PERSON = "a woman in her late twenties with shoulder-length dark hair and a relaxed oversized cream sweater, in her bright, lived-in bedroom";
-const RULES = "Vertical 9:16 selfie video. The whole video is exactly what her phone's front camera records: the camera IS her phone, so no phone, "
-  + "no second camera and no camera operator ever appears in the frame, and she holds nothing in her hands. Natural window light, realistic skin, authentic TikTok creator style. "
-  + "Sound: only her own voice in a quiet room. No music, no singing, no narrator, no other voices or sound effects. "
-  + "No text, captions, logos, watermarks or on-screen graphics. No other people.";
+/** Without the agent (no Anthropic key), the sample's creator. */
+const SAMPLE: Cast = { gender: "woman", person: "a woman in her late twenties with shoulder-length dark hair and a relaxed oversized cream sweater", place: "her bright, lived-in bedroom" };
+/** The words for the creator in a prompt. */
+const words = (c: Cast) => c.gender === "man" ? { s: "he", S: "He", o: "him", p: "his", n: "man" } : { s: "she", S: "She", o: "her", p: "her", n: "woman" };
+const castOf = (plan: Plan): Cast => plan.cast ?? SAMPLE;
+const rules = (c: Cast) => { const w = words(c); return `Vertical 9:16 selfie video. The whole video is exactly what ${w.p} phone's front camera records: the camera IS ${w.p} phone, so no phone, `
+  + `no second camera and no camera operator ever appears in the frame, and ${w.s} holds nothing in ${w.p} hands. Natural light, realistic skin, authentic TikTok creator style. `
+  + `Sound: only ${w.p} own voice, in a place quiet enough to hear ${w.o} clearly. No music, no singing, no narrator, no other voices or sound effects. `
+  + "No text, captions, logos, watermarks or on-screen graphics. No other people in focus."; };
 
 /** A Gemini video clip, optionally starting from an image, kept at 720 × 1280 (as made) and 30 fps: smaller to decode when rendering. */
 async function film(name: string, prompt: string, seconds: number, image: Buffer | null, sound: boolean, signal: AbortSignal) {
@@ -89,7 +93,7 @@ async function phoneInFrame(file: string, signal: AbortSignal): Promise<boolean>
   const r = await fetch(`${ENDPOINT}/v1beta/models/${HEAR}:generateContent`, {
     method: "POST", signal, headers: { "content-type": "application/json", "x-goog-api-key": geminiKey() },
     body: JSON.stringify({ contents: [{ role: "user", parts: [
-      { text: "This video should be filmed by the woman's own phone, so no phone should appear in it. Is a phone, smartphone or camera visible anywhere in the frame at any moment, including in her hands? Answer only PHONE or NO PHONE." },
+      { text: "This video should be filmed by the creator's own phone, so no phone should appear in it. Is a phone, smartphone or camera visible anywhere in the frame at any moment, including in the creator's hands? Answer only PHONE or NO PHONE." },
       { inlineData: { mimeType: "video/mp4", data: video } },
     ] }] }),
   }).catch(() => null);
@@ -137,11 +141,14 @@ export function saysLine(said: string, line: string) {
 
 type Line = { scene: number; text: string; type: string };
 type Cut = Line & { file: string; seconds: number; start: number; take: string };
-const OPENING: Record<string, string> = {
-  none: "A handheld selfie: she films herself at arm's length, her arm reaching toward the camera at the edge of the frame, and looks straight into the lens with curious energy, like starting a story for her followers.",
-  "millennial-pause": "A handheld selfie: she films herself at arm's length, her arm reaching toward the camera at the edge of the frame. She first looks silently into the lens for about one second with a slightly awkward, knowing smile, saying nothing.",
-  // Only a still shot is filmed: the phone being propped up is a camera move computed in code (Propped in src/video/Creator.tsx).
-  "genz-shake": "A locked-off shot from a camera resting still on a shelf. The video opens as she steps back from the camera into frame, about a metre away, and faces the lens.",
+const opening = (effect: string, c: Cast) => {
+  const w = words(c);
+  return ({
+    none: `A handheld selfie: ${w.s} films ${w.o}self at arm's length, ${w.p} arm reaching toward the camera at the edge of the frame, and looks straight into the lens with curious energy, like starting a story for ${w.p} followers.`,
+    "millennial-pause": `A handheld selfie: ${w.s} films ${w.o}self at arm's length, ${w.p} arm reaching toward the camera at the edge of the frame. ${w.S} first looks silently into the lens for about one second with a slightly awkward, knowing smile, saying nothing.`,
+    // Only a still shot is filmed: the phone being propped up is a camera move computed in code (Propped in src/video/Creator.tsx).
+    "genz-shake": `A locked-off shot from a camera resting still on a shelf. The video opens as ${w.s} steps back from the camera into frame, about a metre away, and faces the lens.`,
+  } as Record<string, string>)[effect] ?? "";
 };
 const WORDS_PER_SECOND = 2.7, GAP = 0.8;
 const estimate = (lines: Line[], lead: number) => lead + lines.reduce((n, l) => n + l.text.split(/\s+/).length / WORDS_PER_SECOND, 0) + GAP * (lines.length - 1) + 0.8;
@@ -166,9 +173,10 @@ async function take(n: number, lines: Line[], plan: Plan, image: Buffer | null, 
   const happy = lines.findIndex((l) => l.type === "reward");
   let file = "";
   for (const attempt of [0, 1]) {
-    const who = image ? `The same woman from the image, same room, clothes and voice, keeps talking to the camera, ${plan.effect === "genz-shake" ? "which rests still on the shelf" : "filming herself at arm's length"}.` : `${PERSON}. ${OPENING[plan.effect] ?? OPENING.none}`;
-    const prompt = `${who} She talks to her followers about an app she just tried, saying exactly these lines in this order and nothing else, clearly and naturally in English, with a clear pause of about one second between lines: ${script}.`
-      + (happy >= 0 ? ` When she says line ${happy + 1} she lights up, genuinely surprised and happy.` : "") + ` ${RULES}${attempt ? " Pause clearly between lines." : ""}`;
+    const c = castOf(plan), w = words(c);
+    const who = image ? `The same ${w.n} from the image, same place, clothes and voice, keeps talking to the camera, ${plan.effect === "genz-shake" ? "which rests still on the shelf" : `filming ${w.o}self at arm's length`}.` : `${c.person}, in ${c.place}. ${opening(plan.effect, c) || opening("none", c)}`;
+    const prompt = `${who} ${w.S} talks to ${w.p} followers about an app ${w.s} just tried, saying exactly these lines in this order and nothing else, clearly and naturally in English, with a clear pause of about one second between lines: ${script}.`
+      + (happy >= 0 ? ` When ${w.s} says line ${happy + 1} ${w.s} lights up, genuinely surprised and happy.` : "") + ` ${rules(c)}${attempt ? " Pause clearly between lines." : ""}`;
     file = await film(`take${n + 1}`, prompt, Math.min(15, Math.ceil(estimate(lines, lead))), image, true, signal);
     // The shot is her phone's own camera, so a take where a phone shows up is never used: filmed again once, then refused.
     if (await phoneInFrame(file, signal)) {
@@ -225,7 +233,7 @@ export async function creatorFor(plan: Plan, onStep: (text: string) => void = ()
     const steps = all.filter((s) => s.type === "step").reduce((n, s) => n + s.frames, 0) / 30;
     const [more, broll] = await Promise.all([
       Promise.all(rest.map((chunk, i) => take(i + 1, chunk, plan, still, ctrl.signal))),
-      film("broll", `The same room from the image, with the woman out of frame: a slow handheld pan across her clothes rail and bed in soft daylight. No people. ${RULES}`, Math.min(15, steps), still, false, ctrl.signal).then((x) => (onStep("B-roll filmed"), x)),
+      film("broll", `The same place from the image, ${castOf(plan).place}, with the ${words(castOf(plan)).n} out of frame: a slow handheld pan across the details of the place in soft natural light. No people. ${rules(castOf(plan))}`, Math.min(15, steps), still, false, ctrl.signal).then((x) => (onStep("B-roll filmed"), x)),
     ]);
     const cuts = [one, ...more].flatMap((t) => t.cuts);
     const hookCut = cuts.find((c) => c.type === "hook" && c.take === one.file);

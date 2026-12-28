@@ -46,6 +46,13 @@ export const creatorSchema = z.strictObject({
   })).max(10).default([]),
 });
 export type Creator = z.infer<typeof creatorSchema>;
+/** Who appears in a creator review and where: written by the agent from the brief and screens, checked by code. */
+export const castSchema = z.strictObject({
+  gender: z.enum(["woman", "man"]),
+  person: z.string().trim().min(1).max(140),
+  place: z.string().trim().min(1).max(100),
+});
+export type Cast = z.infer<typeof castSchema>;
 export const NO_CREATOR: Creator = { hook: null, verdict: null, broll: null, face: null, verdictAt: 0, lines: [] };
 
 /** Creator review only: a trend effect on the creator's shots. The app screens never take part. */
@@ -109,6 +116,7 @@ export const planSchema = z.strictObject({
   seconds: z.number().int().min(15).max(20).default(18),
   audio: audioSchema.default(NO_AUDIO),
   creator: creatorSchema.default(NO_CREATOR),
+  cast: castSchema.nullable().default(null),
   effect: z.enum(EFFECTS).default("none"),
 });
 export type Plan = z.infer<typeof planSchema>;

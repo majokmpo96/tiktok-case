@@ -48,6 +48,8 @@ export const draftSchema = z.strictObject({
   cta: z.strictObject({ text: line(LIMIT.cta), button: line(LIMIT.button) }),
   /** The app's name as it appears on its screens or in the brief; used only when the person hasn't set one. */
   app_name: z.string().trim().max(30).default(""),
+  /** Who would really use this app and where, for the creator review. How they are filmed is fixed in code. */
+  creator: z.strictObject({ gender: z.enum(["woman", "man"]), person: line(140), place: line(100) }),
 });
 export type Draft = z.infer<typeof draftSchema>;
 
@@ -66,6 +68,11 @@ export function draftJsonSchema(c: Catalog) {
     reward: obj({ text: str(`Up to ${LIMIT.reward} characters`), subtext: str(`Up to ${LIMIT.subtext} characters, or empty`), effect: { type: "string", enum: ["confetti", "burst", "none"] }, screen: { anyOf: [{ type: "string", enum: screens }, { type: "null" }], description: "Screen that shows the payoff, or null to hold the last step" } }),
     cta: obj({ text: str(`Closing line, up to ${LIMIT.cta} characters`), button: str(`Up to ${LIMIT.button} characters`) }),
     app_name: str("The app's name exactly as written on its screens or in the brief, up to 30 characters, or empty if it doesn't appear"),
+    creator: obj({
+      gender: { type: "string", enum: ["woman", "man"] },
+      person: str("For a creator review: an adult who would really use this app, as the brief and screens show (their job or situation, age range, look and clothes), up to 140 characters. No names"),
+      place: str("Where that person uses the app day to day, up to 100 characters, e.g. 'a busy auto repair shop with a car on the lift'"),
+    }),
   });
 }
 
@@ -99,6 +106,14 @@ export function violations(input: unknown, c: Catalog): Violation[] {
     copy.push([`${where}.caption`, s.caption, screen]);
   });
   if (d.app_name && !plain(c.sources).includes(plain(d.app_name))) out.push({ rule: "no-invented-claims", where: "app_name", message: `“${d.app_name}” appears in neither the brief nor the screens.` });
+  // The creator: an adult who isn't anyone real. How they're filmed (no phone, text or logos in frame) is fixed in code.
+  for (const [where, text] of [["creator.person", d.creator.person], ["creator.place", d.creator.place]] as const) {
+    const t = plain(text);
+    if (/[\p{Cc}\p{Cf}\p{Co}\p{Cn}]/u.test(text)) out.push({ rule: "plain-text", where, message: "Hidden or control characters aren't allowed." });
+    if (/\b(child|children|kids?|teens?|teenagers?|minors?|bab(y|ies)|toddlers?|boys?|girls?|schoolgirl|schoolboy|underage|adolescents?)\b|\b(1[0-7]|[1-9])[- ]?(years?|yrs?)[- ]?old\b/.test(t)) out.push({ rule: "adult-creator", where, message: "The creator must be an adult." });
+    if (/\b(celebrity|famous|lookalike|look-alike|looks like|resembl\w*|named|called)\b/.test(t)) out.push({ rule: "no-real-people", where, message: "Describe a made-up person, not anyone real." });
+    if (/\b(phones?|smartphones?|cameras?|screens?|tablets?|laptops?|logos?|text|captions?|brand(ed)?)\b|https?:|www\./.test(t)) out.push({ rule: "creator-filmed-by-code", where, message: "Describe only who the creator is and where; how they're filmed is fixed." });
+  }
   if (d.reward.screen !== null && !find(d.reward.screen)) out.push({ rule: "real-screens-only", where: "reward.screen", message: `“${d.reward.screen}” isn't an uploaded screen.` });
   for (const [where, text, screen] of copy) {
     if (/[\p{Cc}\p{Cf}\p{Co}\p{Cn}]/u.test(text)) out.push({ rule: "plain-text", where, message: "Hidden or control characters aren't allowed." });
@@ -138,6 +153,7 @@ export function compile(input: unknown, base: Plan, c: Catalog): Plan {
   const n = d.steps.length;
   const plan = planSchema.parse({
     template: base.template, skin: base.skin, hands: base.hands, photos: base.photos, story: base.story, brand: { ...base.brand, name: !base.brand.name || base.brand.name === "Your app" ? d.app_name || base.brand.name : base.brand.name }, brief: base.brief, seconds: base.seconds, audio: base.audio, creator: base.creator, effect: base.effect,
+    cast: base.template === "in-use" ? d.creator : null,
     hook: { text: d.hook, duration: time[0] },
     steps: d.steps.map((s, i) => {
       const from = screen(s.screen), e = from.elements.find((x) => x.id === s.tap);

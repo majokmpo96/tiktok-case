@@ -8,6 +8,8 @@ import { AgentFailed, runAgent, type Client, type LogEntry } from "./agent";
 import { Locked, catalogOf, compile, draftJsonSchema, unsourced, violations } from "./lock";
 import { findScreen } from "./photos";
 import { PROP_FRAMES, propAt } from "../src/video/Creator";
+import { placeLines } from "../src/video/Sound";
+import { FPS } from "../src/plan";
 import { pauseOf } from "../src/plan";
 
 const words = (t: string, y: number) => t.split(" ").map((text, i) => ({ text, x: 0.1 + i * 0.12, y, w: 0.1, h: 0.02, conf: 95 }));
@@ -23,7 +25,7 @@ const base: Plan = planSchema.parse({
 });
 const c = catalogOf(assets, base.brief);
 const step = (n: number, caption: string) => ({ screen: `screen_${n}`, caption, tap: `screen_${n}.button`, motion: "zoom", pace: "normal" });
-const good = () => ({ hook: "That jacket you never wear? Sell it.", steps: [step(1, "Snap a photo"), step(2, "Set your price"), step(3, "Publish")], reward: { text: "Sold for $45", subtext: "Zero selling fee", effect: "confetti", screen: "screen_4" }, cta: { text: "What's in your closet?", button: "Get Reloop" } });
+const good = () => ({ hook: "That jacket you never wear? Sell it.", steps: [step(1, "Snap a photo"), step(2, "Set your price"), step(3, "Publish")], reward: { text: "Sold for $45", subtext: "Zero selling fee", effect: "confetti", screen: "screen_4" }, cta: { text: "What's in your closet?", button: "Get Reloop" }, creator: { gender: "woman", person: "a woman in her thirties who resells her clothes, in a denim jacket", place: "her bright bedroom with a clothes rail" } });
 const rules = (d: unknown) => violations(d, c).map((v) => v.rule);
 const with_ = (f: (d: any) => void) => { const d = good(); f(d); return d; };
 
@@ -103,7 +105,7 @@ test("the plan itself refuses unknown fields", () => {
 test("the tool schema has no field for UI, colour, price or timing", () => {
   const keys = new Set<string>(); const walk = (o: any) => { if (o && typeof o === "object") { if (o.properties) Object.keys(o.properties).forEach((k) => keys.add(k)); Object.values(o).forEach(walk); } };
   walk(draftJsonSchema(c));
-  assert.deepEqual([...keys].sort(), ["app_name", "button", "caption", "cta", "effect", "hook", "motion", "pace", "reward", "screen", "steps", "subtext", "tap", "text"]);
+  assert.deepEqual([...keys].sort(), ["app_name", "button", "caption", "creator", "cta", "effect", "gender", "hook", "motion", "pace", "person", "place", "reward", "screen", "steps", "subtext", "tap", "text"]);
 });
 
 const scripted = (turns: ({ tool: unknown; name?: string } | { say: string } | { stop: string; tool?: unknown })[]): Client & { calls: any[] } => {
@@ -184,6 +186,28 @@ test("Gen Z shake: the propping move is computed, ends exactly still, and never 
     assert.ok(Math.abs(a.rot - b.rot) < 4 && Math.abs(a.y - b.y) < 4, `frame ${f} moves smoothly`);
   }
   const creator = readFileSync("src/video/Creator.tsx", "utf8"), prompt = readFileSync("server/creator.ts", "utf8");
-  assert.doesNotMatch(prompt.match(/"genz-shake": "([^"]*)"/)![1], /shake|wobble|tilt|props?/i, "the video model is never asked for the shake");
+  assert.doesNotMatch(prompt.match(/"genz-shake": `([^`]*)`/)![1], /shake|wobble|tilt|props?/i, "the video model is never asked for the shake");
   assert.match(creator, /export const Propped/);
+});
+
+test("her own lines always play to the end, at her own speed, even past their scene", () => {
+  const text = "i tried writing up a brake job without the paperwork";
+  const plan = planSchema.parse({ ...base, template: "in-use", effect: "genz-shake", hook: { text, duration: 3 },
+    creator: { hook: "photos/take.mp4", verdict: null, broll: null, face: null, verdictAt: 0,
+      lines: [{ scene: 0, text, file: "audio/voice-creator-a.wav", seconds: 3.9, lead: 1.6 }] } });
+  const [line] = placeLines(plan);
+  assert.ok(line.own && line.rate === 1, "her voice is never sped up");
+  assert.equal(line.from, Math.round(1.6 * FPS), "it starts where she says it in the shot");
+  assert.ok(line.frames >= Math.ceil(3.9 * FPS), `the whole line plays (${line.frames} frames), though the hook ends at ${3 * FPS}`);
+});
+
+test("the creator is an adult who isn't anyone real, described only by who and where", () => {
+  const bad = (person: string, place = "a busy auto repair shop") => rules(with_((d) => { d.creator = { gender: "man", person, place }; }));
+  assert.deepEqual(rules(with_((d) => { d.creator = { gender: "man", person: "a mechanic in his forties in grease-stained overalls", place: "a busy auto repair shop with a car on the lift" }; })), []);
+  assert.ok(bad("a 16-year-old apprentice").includes("adult-creator"));
+  assert.ok(bad("a teen who fixes bikes").includes("adult-creator"));
+  assert.ok(bad("a mechanic who looks like a famous actor").includes("no-real-people"));
+  assert.ok(bad("a mechanic holding his phone up to the camera").includes("creator-filmed-by-code"));
+  assert.ok(bad("a mechanic", "a garage with the app logo on the wall").includes("creator-filmed-by-code"));
+  assert.ok(rules(with_((d) => { delete d.creator; })).includes("format"), "a draft without a creator is refused");
 });

@@ -9,7 +9,7 @@ export const LENGTHS = [15, 18, 20] as const;
 const EFFECT_HINT: Record<Effect, string> = {
   none: "Straight to the point",
   "millennial-pause": "A silent beat to camera before the hook",
-  "genz-shake": "She props the phone up: it wobbles into place, then she talks",
+  "genz-shake": "The creator props the phone up: it wobbles into place, then they talk",
 };
 
 export function Brief({ p, setProject, fail }: { p: ProjectView; setProject: (p: ProjectView) => void; fail: (e: unknown) => void }) {
