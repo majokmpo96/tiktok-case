@@ -1,4 +1,4 @@
-# Tries the Gemini key's music (Lyria) and voice (TTS) models once and keeps what they return on the media-debug branch.
+# Makes one voiceover line per voice with the app's code and checks, by transcribing it, that only the line is read.
 name: Probe audio models
 on: { workflow_dispatch: {} }
 permissions: { contents: write }
@@ -13,7 +13,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm ci
       - run: npx tsx server/probe/audio.ts
-        env: { GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }}", OUT: "${{ runner.temp }}/probe/audio-probe" }
+        env: { GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }}", OUT: "${{ runner.temp }}/probe/audio-probe", DATA_DIR: "${{ runner.temp }}/data" }
       - if: always()
         run: |
           D="${{ runner.temp }}/probe"; [ -d "$D" ] || exit 0

@@ -143,8 +143,8 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
           {job && <Elapsed since={job.startedAt} until={job.finishedAt} />}
           <ol className="stages">
             <li className="done">Screens read</li>
-            <li className={job?.log.some((e) => e.kind === "accepted") ? "done" : "now"}>Writing the ad</li>
-            <li className={job?.log.some((e) => e.kind === "done" || e.kind === "info") ? "done" : job?.log.some((e) => e.kind === "accepted") ? "now" : ""}>Checking it against the rules</li>
+            <li className={job?.log.some((e) => e.kind === "accepted") ? "done" : "now"}>Writing the copy · every claim checked against your files</li>
+            <li className={job?.log.some((e) => e.kind === "done" || e.kind === "info") ? "done" : job?.log.some((e) => e.kind === "accepted") ? "now" : ""}>Reviewing the storyboard</li>
             {(plan?.hands === "photo" || job?.log.some((e) => /^(Filming|Photo \d|Realistic hands|No Gemini key on the server, so the hands)/.test(e.text))) && <li className={job?.finishedAt || job?.log.some((e) => /^Making music/.test(e.text)) ? "done" : job?.log.some((e) => /^(Filming|Photo \d|Realistic hands|No Gemini key on the server, so the hands)/.test(e.text)) ? "now" : ""}>Filming scenes with Veo and making photos with Gemini{(() => { const m = [...(job?.log ?? [])].reverse().find((e) => /^Photo \d/.test(e.text)); return m ? ` · ${m.text.toLowerCase()}` : ""; })()}</li>}
             {job?.log.some((e) => /^Making music/.test(e.text)) && <li className={job?.finishedAt ? "done" : "now"}>Making music with Lyria and a voiceover with Gemini</li>}
           </ol>

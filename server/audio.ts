@@ -3,6 +3,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
+import { GoogleGenAI } from "@google/genai";
 import { promisify } from "node:util";
 import { planSchema, type Plan } from "../src/plan";
 import { musicOf, spoken, voiceOf } from "../src/sound";
@@ -19,9 +20,9 @@ export class AudioFailed extends PhotoFailed {}
 
 /** Gemini's prebuilt voices, and how each one is asked to read. */
 const VOICE: Record<string, { name: string; style: string }> = {
-  upbeat: { name: "Puck", style: "Read this like an excited creator talking to camera, casual and quick" },
-  friendly: { name: "Achird", style: "Read this like a friendly creator explaining a quick tip, clear and relaxed" },
-  warm: { name: "Sulafat", style: "Read this warmly, like telling a short personal story" },
+  upbeat: { name: "Puck", style: "Excited creator talking to camera, casual and quick." },
+  friendly: { name: "Achird", style: "Friendly creator explaining a quick tip, clear and relaxed." },
+  warm: { name: "Sulafat", style: "Warm and personal, like telling a short story." },
 };
 const MOOD: Record<string, string> = {
   upbeat: "Upbeat modern pop beat, 118 bpm, bright plucks, punchy drums, confident and fun",
@@ -49,13 +50,45 @@ async function generate(models: string[], text: string, config: object, signal: 
   throw new AudioFailed(`${last}.`);
 }
 
+let client: { key: string; ai: GoogleGenAI } | null = null;
+const genai = () => {
+  const key = geminiKey();
+  if (client?.key !== key) client = { key, ai: new GoogleGenAI({ apiKey: key, apiVersion: "v1beta", httpOptions: { timeout: 90_000, ...(process.env.GEMINI_BASE_URL ? { baseUrl: process.env.GEMINI_BASE_URL } : {}) } }) };
+  return client.ai;
+};
+
+/** Speech through the interactions API: the tone goes in speech_metadata, so the model reads only the line itself. */
+async function speak(text: string, voice: string, style: string, signal: AbortSignal): Promise<{ data: Buffer; mime: string }> {
+  let last = "";
+  for (const model of TTS) {
+    if (signal.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
+    try {
+      const r: any = await (genai().interactions as any).create({
+        model, store: false,
+        input: [{ type: "text", text, annotations: [{ type: "speech_metadata", style }] }],
+        generation_config: { speech_config: [{ voice, language: "en-US" }] },
+        response_format: { type: "audio" },
+      }, { timeout: 90_000, signal });
+      const a = r.output_audio;
+      if (a?.data) return { data: Buffer.from(a.data, "base64"), mime: String(a.mime_type ?? "") };
+      last = "Gemini speech returned no audio";
+    } catch (e: any) {
+      const status = Number(e?.status ?? e?.code ?? 0), msg = String(e?.message ?? e);
+      if (e?.name === "AbortError") throw e;
+      if (/API key|PERMISSION|UNAUTHENTICATED/i.test(msg)) throw new AudioFailed("The Gemini API key was rejected. Check GEMINI_API_KEY.");
+      last = status === 404 ? `Model ${model} isn't available` : status === 429 ? `Gemini speech quota reached (${msg.split("\n")[0].slice(0, 200)})` : `Gemini speech refused the request (${status || msg.slice(0, 120)})`;
+    }
+  }
+  throw new AudioFailed(`${last}.`);
+}
+
 const seconds = async (file: string) => Number((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file])).stdout.trim()) || 0;
 
 /** One spoken line, trimmed of silence at both ends, as 48 kHz mono WAV. */
-async function line(voice: string, text: string, signal: AbortSignal) {
-  const v = VOICE[voice], file = `audio/voice-${voice}-${hash("v1", v.name, v.style, text)}.wav`;
+export async function line(voice: string, text: string, signal: AbortSignal) {
+  const v = VOICE[voice], file = `audio/voice-${voice}-${hash("v3", v.name, v.style, text)}.wav`;
   await once(file, async (tmp) => {
-    const { data, mime } = await generate(TTS, `${v.style}: ${text}`, { speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: v.name } } } }, signal, "Gemini speech");
+    const { data, mime } = await speak(text, v.name, v.style, signal);
     const src = `${tmp}.in`; await writeFile(src, data);
     // Some models send WAV, others raw 16-bit PCM ("audio/L16;rate=24000").
     const pcm = /l16|pcm/i.test(mime), rate = Number(/rate=(\d+)/i.exec(mime)?.[1] ?? 24000);

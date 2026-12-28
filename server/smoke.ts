@@ -35,8 +35,16 @@ execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f
 execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:d=25", "-c:a", "libmp3lame", path.join(tmp, "m.mp3")]);
 const speech = readFileSync(path.join(tmp, "v.pcm")).toString("base64"), music = readFileSync(path.join(tmp, "m.mp3")).toString("base64");
 let photos = 0, voiced = 0, scored = 0;
-const gemini = http.createServer((q, r) => { q.resume().on("end", () => {
+const gemini = http.createServer((q, r) => { let body = ""; q.on("data", (c) => (body += c)).on("end", () => {
   r.setHeader("content-type", "application/json");
+  // Speech comes through the interactions API, with the tone in speech_metadata (never in the text that is read).
+  if (/\/interactions/.test(q.url ?? "")) {
+    const req = JSON.parse(body || "{}"), input = req.input?.[0];
+    assert.ok(input?.annotations?.[0]?.type === "speech_metadata" && !/read this|creator/i.test(input.text), `speech request: ${body.slice(0, 300)}`);
+    voiced++;
+    r.end(JSON.stringify({ id: `i${voiced}`, status: "completed", steps: [{ type: "model_output", content: [{ type: "audio", mime_type: "audio/L16;codec=pcm;rate=24000", data: speech }] }] }));
+    return;
+  }
   const part = /tts/.test(q.url ?? "") ? (voiced++, { mimeType: "audio/L16;codec=pcm;rate=24000", data: speech })
     : /lyria/.test(q.url ?? "") ? (scored++, { mimeType: "audio/mpeg", data: music })
     : (photos++, { mimeType: "image/png", data: photo });
