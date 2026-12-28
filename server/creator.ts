@@ -156,11 +156,18 @@ export function toLines(parts: [number, number][], words: number[]): [number, nu
 
 /** The same words in the same order, ignoring case and punctuation; at most two filler words around them. */
 export function saysLine(said: string, line: string) {
-  const words = (s: string) => s.toLowerCase().replace(/[$€£]/g, " ").match(/[\p{L}\p{N}]+(?:['’][\p{L}]+)?/gu) ?? [];
+  // Spelling is not a different word: "timer's" and "timers", "ok" and "okay", "UberX" and "Uber X" all match.
+  // Every word of the line must still be said, in order, with no other word, number or price in its place.
+  const alias: Record<string, string> = { okay: "ok", alright: "allright", gonna: "goingto" };
+  const words = (s: string) => (s.toLowerCase().replace(/[$€£]/g, " ").replace(/['’]/g, "").match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => alias[w] ?? w);
   const want = words(line), got = words(said);
   if (!want.length || got.length > want.length + 2) return false;
   let i = 0;
-  for (const w of got) if (w === want[i]) i++;
+  for (let j = 0; j < got.length && i < want.length; j++) {
+    if (got[j] === want[i]) i++;
+    else if (j + 1 < got.length && got[j] + got[j + 1] === want[i]) { i++; j++; }
+    else if (i + 1 < want.length && want[i] + want[i + 1] === got[j]) i += 2;
+  }
   return i === want.length;
 }
 
@@ -229,7 +236,9 @@ async function take(n: number, lines: Line[], plan: Plan, image: Buffer | null, 
         await evenOut(cut, tmp).finally(() => rm(cut, { force: true }));
       });
       const h = await heard(abs(out), signal);
-      return h.clean && saysLine(h.said, l.text) ? { ...l, file: out, seconds: end - start, start, take: file } : null;
+      if (h.clean && saysLine(h.said, l.text)) return { ...l, file: out, seconds: end - start, start, take: file };
+      console.log(`Take ${n + 1}: “${l.text}” not used: heard “${h.said}”${h.clean ? "" : ", with other sound"}`);
+      return null;
     }));
     return { file, cuts: cuts.filter((c): c is Cut => !!c) };
   }

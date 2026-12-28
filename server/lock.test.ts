@@ -170,7 +170,11 @@ test("the app name must come from the brief or the screens, and timing lands on 
 test("the creator's own voice is used only when it says the approved line", async () => {
   const { saysLine } = await import("./creator");
   assert.ok(saysLine("I tried selling my jacket on Reloop.", "i tried selling my jacket on reloop"));
-  assert.ok(saysLine("Okay, it sold for $45!", "ok it sold for $45") === false, "a changed word is refused");
+  assert.ok(saysLine("Okay, it sold for $45!", "ok it sold for $45"), "okay and ok are the same word");
+  assert.ok(saysLine("Price first. Going Uber X.", "price first. going uberx"), "a name said as two words");
+  assert.ok(saysLine("How fast can I book an Uber? Timers on.", "how fast can i book an uber? timer's on"), "an apostrophe heard or not");
+  assert.ok(saysLine("Saved places. One-tap.", "saved places, one tap"));
+  assert.ok(!saysLine("it went for $45", "it sold for $45"), "a changed word is refused");
   assert.ok(saysLine("so, it sold for 45", "it sold for $45"), "a filler word and the currency sign are fine");
   assert.ok(!saysLine("it sold for $55", "it sold for $45"), "a changed price is refused");
   assert.ok(!saysLine("it sold for $45 and it was free and so easy", "it sold for $45"), "added claims are refused");
