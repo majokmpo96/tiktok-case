@@ -342,7 +342,8 @@ app.post("/api/projects/:id/generate", async (q, r) => {
   dropAhead(p);
   const started = Date.now(), job: Job = (p.job = { kind: "generate", startedAt: now(), log: [] });
   const record = async (draft: Plan, byAgent: boolean, note?: string) => {
-    const say = (text: string) => job.log.push({ kind: "info", text });
+    // Also in the server log, so the hosting logs tell the whole story of a generation.
+    const say = (text: string) => { job.log.push({ kind: "info", text }); console.log(`[${p.id}] ${text}`); };
     const plan = await withAudio(await withCreator(await withPhotos(draft, job), say), say);
     const extra = plan.hands !== draft.hands ? " Realistic hands couldn't be made, so this version uses illustrated hands." : "";
     const it: Iteration = { n: p.iterations.length + 1, at: now(), kind: p.iterations.length ? (request ? "changes" : "generated") : "generated", request: request || undefined, plan, seconds: (Date.now() - started) / 1000, byAgent, note: (note ?? "") + extra || undefined };

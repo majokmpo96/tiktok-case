@@ -44,7 +44,9 @@ async function film(name: string, prompt: string, seconds: number, image: Buffer
     } catch (e: any) {
       if (e?.name === "AbortError") throw e;
       const msg = String(e?.message ?? e);
-      throw new CreatorFailed(/API key|PERMISSION|UNAUTHENTICATED/i.test(msg) ? "The Gemini API key was rejected. Check GEMINI_API_KEY." : `The video model refused the request (${String(e?.status ?? msg).slice(0, 160)}).`);
+      if (/API key|PERMISSION|UNAUTHENTICATED/i.test(msg)) throw new CreatorFailed("The Gemini API key was rejected. Check GEMINI_API_KEY.");
+      if (/spend(ing)? cap/i.test(msg)) throw new CreatorFailed("The creator couldn't be filmed: the Google project's monthly spending cap is reached. Raise it at aistudio.google.com/spend.");
+      throw new CreatorFailed(`The video model refused the request (${[e?.status, msg.replace(/https?:\/\/\S+/g, "").split("\n")[0].slice(0, 200)].filter(Boolean).join(": ")}).`);
     }
     const v = r?.output_video;
     if (v?.data || v?.uri) spendVideo(name === "broll" ? "Room b-roll" : "Creator take", VIDEO, Math.max(3, Math.min(15, Math.ceil(seconds))));

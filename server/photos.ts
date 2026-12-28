@@ -176,8 +176,10 @@ export async function refusal(r: Response, what: string): Promise<never> {
   if (/API key|PERMISSION|UNAUTHENTICATED/i.test(body)) throw new PhotoFailed("The Gemini API key was rejected. Check GEMINI_API_KEY.");
   // Google's own words (no key in them) say which quota: a "limit: 0" means the key has no free quota for this model.
   const why = (() => { try { return String(JSON.parse(body).error?.message ?? "").split("\n")[0].slice(0, 300); } catch { return ""; } })();
+  // Google's spending cap answers with a link to its billing page, so it is named before the billing check below.
+  if (/spend(ing)? cap/i.test(body)) throw new PhotoFailed(`${what} stopped: the Google project's monthly spending cap is reached. Raise it at aistudio.google.com/spend. (${why})`);
   if (r.status === 429) throw new PhotoFailed(/limit: 0|free_tier/i.test(body) ? `${what} has no free quota for this model: turn on billing for the key's Google project in Google AI Studio. (${why})` : `The ${what} rate limit or quota was reached. ${why}`);
-  if (/billing|paid|FAILED_PRECONDITION/i.test(body)) throw new PhotoFailed(`${what} needs billing turned on for this Google AI key.`);
+  if (/billing|paid|FAILED_PRECONDITION/i.test(body)) throw new PhotoFailed(`${what} needs billing turned on for this Google AI key.${why ? ` (${why})` : ""}`);
   throw new PhotoFailed(`${what} refused the request (${r.status}).`);
 }
 
