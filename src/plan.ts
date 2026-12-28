@@ -14,7 +14,7 @@ export type Skin = keyof typeof SKINS;
 
 /** Music moods and voices the person can pick. "auto" lets the template choose. Files are made on the server, never by the model. */
 export const MUSIC_MOODS = ["auto", "upbeat", "chill", "cinematic", "off"] as const;
-export const VOICES = ["auto", "upbeat", "friendly", "warm", "off"] as const;
+export const VOICES = ["auto", "creator", "upbeat", "friendly", "warm", "off"] as const;
 export const audioSchema = z.strictObject({
   music: z.enum(MUSIC_MOODS).default("auto"),
   voice: z.enum(VOICES).default("auto"),
@@ -30,26 +30,31 @@ export type Audio = z.infer<typeof audioSchema>;
 export const NO_AUDIO: Audio = { music: "auto", voice: "auto", bed: null, lines: [] };
 
 /**
- * Creator review: clips of an AI-generated creator, made on the server. Their phone never faces the camera, so no
- * app UI is ever generated. `hookSays` and `verdictSays` are what a transcription heard the creator say; the clip's
- * own voice is used only while that equals the scene's current text, otherwise the voiceover reads it.
+ * Creator review: one take of an AI-generated creator saying the whole script, made on the server, plus room b-roll.
+ * Their phone never faces the camera, so no app UI is ever generated. The hook shows the take from its start, the
+ * payoff shows it from `verdictAt`, and `lines` are her own spoken lines cut from the take, each checked by
+ * transcription: the voiceover is her voice. `lead` is where a line starts in its scene, to keep her lips in sync.
  */
 const clip = z.string().regex(/^photos\/[\w-]+\.mp4$/).nullable();
 export const creatorSchema = z.strictObject({
   hook: clip.default(null), verdict: clip.default(null), broll: clip.default(null),
   face: z.string().regex(/^photos\/[\w-]+\.jpg$/).nullable().default(null),
-  hookSays: z.string().max(120).default(""), verdictSays: z.string().max(120).default(""),
+  verdictAt: z.number().min(0).max(20).default(0),
+  lines: z.array(z.strictObject({
+    scene: z.number().int().min(0).max(20), text: z.string().max(80),
+    file: z.string().regex(/^audio\/voice-creator-[\w-]+\.wav$/), seconds: z.number().min(0).max(20), lead: z.number().min(0).max(8).nullable(),
+  })).max(10).default([]),
 });
 export type Creator = z.infer<typeof creatorSchema>;
-export const NO_CREATOR: Creator = { hook: null, verdict: null, broll: null, face: null, hookSays: "", verdictSays: "" };
+export const NO_CREATOR: Creator = { hook: null, verdict: null, broll: null, face: null, verdictAt: 0, lines: [] };
 
 /** Creator review only: a trend effect on the creator's shots. The app screens never take part. */
 export const EFFECTS = ["none", "millennial-pause", "genz-shake"] as const;
 export type Effect = (typeof EFFECTS)[number];
 export const EFFECT_NAMES: Record<Effect, string> = { none: "None", "millennial-pause": "Millennial pause", "genz-shake": "Gen Z shake" };
-/** Frames of silence the Millennial pause holds before the hook is said. */
-export const PAUSE_FRAMES = 30;
-export const pauseOf = (plan: { template: string; effect?: Effect }) => (plan.template === "in-use" && plan.effect === "millennial-pause" ? PAUSE_FRAMES : 0);
+/** Frames before the hook is said: the Millennial pause's silent beat, or Gen Z shake's phone being propped up. */
+const LEAD_FRAMES: Record<Effect, number> = { none: 0, "millennial-pause": 30, "genz-shake": 36 };
+export const pauseOf = (plan: { template: string; effect?: Effect }) => (plan.template === "in-use" ? LEAD_FRAMES[plan.effect ?? "none"] : 0);
 
 export const planSchema = z.strictObject({
   /** Chosen by the person. The model can't change it. */

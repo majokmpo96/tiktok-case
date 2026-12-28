@@ -63,7 +63,13 @@ In real projects, the story format films its two opening scenes with Veo (2 to 4
 
 ## Creator review: the creator on camera
 
-With a Gemini key, the Creator review template films an AI-generated creator with `gemini-omni-1.2-flash` (`GEMINI_VIDEO_MODEL` to change it): a hook clip where she says the hook to camera, a verdict clip where she reacts and says the payoff, and room b-roll behind the steps, with her face in a corner circle. Her phone's screen always faces away, so no app UI is ever generated: the real screens are still placed only by the locked layer, and the audit checks them as before (the payoff screen is a card in the corner). Each spoken clip is transcribed (`GEMINI_TRANSCRIBE_MODEL`, default `gemini-3.5-flash`); her own voice plays only when it says the approved line word for word, otherwise the clip is muted and the voiceover reads the line. Frames with the creator carry an "AI-generated creator" label. Filming takes 2 to 4 minutes; if it fails, the review is made without the creator, as before. In the Length and prompt step the person can add one effect to the creator's shots: **Millennial pause** (a silent beat to camera before the hook; the hook gets a second more, and its sticker and voice wait for it) or **Gen Z shake** (handheld shake and zoom punches on the beats). The app screens never take part, so the audit is unchanged.
+With a Gemini key, the Creator review template films an AI-generated creator with `gemini-omni-1.2-flash` (`GEMINI_VIDEO_MODEL` to change it): one take where she says the whole script to camera (hook, step captions, payoff, closing line) with a pause between lines, plus room b-roll behind the steps and her face in a corner circle. A script too long for one 15-second take goes into a second take of the same woman. Her phone's screen always faces away, so no app UI is ever generated: the real screens are still placed only by the locked layer, and the audit checks them as before (the payoff screen is a card in the corner).
+
+The voiceover is her own voice: the take is split at her pauses and each line is transcribed (`GEMINI_TRANSCRIBE_MODEL`, default `gemini-3.5-flash`). A line is used only if she says it word for word with nothing else on the sound (no music or second voice); the hook and payoff start where she says them, in sync with her lips, and those scenes get the time her pace needs. A line she didn't say cleanly, or one edited later, is read by a similar stock voice. The take itself is always muted. Frames with the creator carry an "AI-generated creator" label.
+
+In the Length and prompt step the person can add one effect, filmed into her opening: **Millennial pause** (a silent, slightly awkward beat to camera before the hook) or **Gen Z shake** (she props the phone up and it wobbles into place before she talks). The app screens never take part.
+
+Music takes are listened to as well: one with singing, a choir or speech is made again.
 
 ## Music and voiceover
 

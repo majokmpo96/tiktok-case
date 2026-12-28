@@ -1,36 +1,24 @@
-// Clips and a still of the AI-generated creator in the creator review. Only server-made files, never an upload:
-// no app UI is drawn here. The clip's own voice plays only when the plan says it speaks the current line.
+// The AI-generated creator in the creator review: her take, room b-roll and a still. Only server-made files, never an
+// upload: no app UI is drawn here. The take is always muted: her voice plays from the lines cut out of it (Sound.tsx).
+// Effects such as Gen Z shake are filmed into the take itself, never added here.
 import React from "react";
-import { AbsoluteFill, Img, OffthreadVideo, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Img, OffthreadVideo } from "remotion";
+import { FPS } from "../plan";
 
 const fill: React.CSSProperties = { width: "100%", height: "100%", objectFit: "cover" };
-const BEAT = 18; // frames between zoom punches
 
-/**
- * Gen Z shake: a zoom punch at the cut and on every beat, with a short handheld shake after each one. It moves only
- * the creator's own footage; the app screens are drawn above it, still and exact. Always zoomed in a little, so the
- * frame's edges never show.
- */
-function shakeAt(f: number): string {
-  const since = f % BEAT, n = Math.floor(f / BEAT);
-  const punch = since < 3 ? since / 3 : Math.max(0, 1 - (since - 3) / 9);
-  const shake = Math.max(0, 1 - since / 10);
-  const wob = (k: number) => Math.sin((f + n * 7) * k) * shake;
-  return `translate(${(wob(2.3) * 22).toFixed(1)}px, ${(wob(3.1) * 16).toFixed(1)}px) rotate(${(wob(1.7) * 1.6).toFixed(2)}deg) scale(${(1.08 + 0.1 * punch).toFixed(3)})`;
-}
-
-const Footage: React.FC<{ src: string; muted: boolean; shake: boolean }> = ({ src, muted, shake }) => {
-  const f = useCurrentFrame();
-  return <AbsoluteFill style={shake ? { transform: shakeAt(f) } : undefined}><OffthreadVideo src={src} muted={muted} style={fill} /></AbsoluteFill>;
-};
-
-export const CreatorShot: React.FC<{ files: string; file: string; voice: boolean; shake?: boolean }> = ({ files, file, voice, shake = false }) => (
-  <AbsoluteFill style={{ overflow: "hidden" }}><Footage src={files + file} muted={!voice} shake={shake} /></AbsoluteFill>
+const Footage: React.FC<{ src: string; from: number }> = ({ src, from }) => (
+  <OffthreadVideo src={src} muted trimBefore={Math.round(from * FPS)} style={fill} />
 );
 
-export const CreatorBroll: React.FC<{ files: string; file: string; shake?: boolean }> = ({ files, file, shake = false }) => (
-  <AbsoluteFill style={{ overflow: "hidden" }}>
-    <Footage src={files + file} muted shake={shake} />
+/** Her take, from `from` seconds in. */
+export const CreatorShot: React.FC<{ files: string; file: string; from: number }> = ({ files, file, from }) => (
+  <AbsoluteFill><Footage src={files + file} from={from} /></AbsoluteFill>
+);
+
+export const CreatorBroll: React.FC<{ files: string; file: string }> = ({ files, file }) => (
+  <AbsoluteFill>
+    <Footage src={files + file} from={0} />
     <AbsoluteFill style={{ background: "rgba(10,10,14,.42)" }} />
   </AbsoluteFill>
 );

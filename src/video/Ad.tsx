@@ -14,7 +14,7 @@ import { PhotoBackdrop, TapRing } from "./Photo";
 import { Backdrop, StoryShot } from "./Story";
 import { Soundtrack } from "./Sound";
 import { CreatorBroll, CreatorPip, CreatorShot } from "./Creator";
-import { nativeScenes } from "../sound";
+import { creatorLine, spoken } from "../sound";
 import { LockedScreen } from "./LockedScreen";
 
 export type AdProps = {
@@ -273,13 +273,18 @@ const Whip: React.FC<{ t: number }> = ({ t }) => (t < 5 ? <AbsoluteFill style={{
 /** Said on every frame that shows the generated creator. */
 const AiLabel: React.FC = () => <div style={{ position: "absolute", left: 48, bottom: 64, background: "rgba(0,0,0,.5)", color: "rgba(255,255,255,.92)", fontFamily: SANS, fontWeight: 700, fontSize: 28, padding: "8px 18px 10px", borderRadius: 999 }}>AI-generated creator</div>;
 const sceneIndex = (p: AdProps, type: Scene["type"]) => scenes(p.plan).findIndex((x) => x.type === type);
+/** Frames into the hook before it is said: where she starts talking in her take, else the effect's lead. */
+const hookLead = (p: AdProps) => {
+  const i = sceneIndex(p, "hook"), w = spoken(p.plan).find((l) => l.scene === i), own = w && creatorLine(p.plan, i, w.text);
+  return own?.lead != null ? Math.round(own.lead * FPS) : pauseOf(p.plan);
+};
 
 const UseHook: React.FC<{ s: Scene & { type: "hook" }; p: AdProps }> = ({ s, p }) => {
   const t = useCurrentFrame();
   const a = p.assets[s.assetId], c = p.plan.creator;
   if (c?.hook) return <>
-    <CreatorShot files={p.files ?? "/files/"} file={c.hook} voice={nativeScenes(p.plan).includes(sceneIndex(p, "hook"))} shake={p.plan.effect === "genz-shake"} />
-    <Chip text={p.plan.hook.text} t={t - pauseOf(p.plan)} size={fit(p.plan.hook.text, 64, 48)} top={150} />
+    <CreatorShot files={p.files ?? "/files/"} file={c.hook} from={0} />
+    <Chip text={p.plan.hook.text} t={t - hookLead(p)} size={fit(p.plan.hook.text, 64, 48)} top={150} />
     <AiLabel />
   </>;
   return <>
@@ -312,7 +317,7 @@ const UseReward: React.FC<{ s: Scene & { type: "reward" }; p: AdProps }> = ({ s,
   const { reward, brand } = p.plan;
   const a = p.assets[s.assetId], c = p.plan.creator;
   if (c?.verdict) return <>
-    <CreatorShot files={p.files ?? "/files/"} file={c.verdict} voice={nativeScenes(p.plan).includes(sceneIndex(p, "reward"))} shake={p.plan.effect === "genz-shake"} />
+    <CreatorShot files={p.files ?? "/files/"} file={c.verdict} from={c.verdictAt} />
     {reward.effect !== "none" && <Confetti t={t} mode={reward.effect} colors={[brand.primary, "#FFFFFF", "#FFC93C"]} />}
     <LockedScreen a={a} rect={rewardRect(a, t, "in-use", null, true)} time={s.trimStart} frozen layout="in-use" />
     <Chip text={reward.text} t={t} size={fit(reward.text, 74, 56)} bg={brand.primary} top={140} />
@@ -435,7 +440,7 @@ export const Ad: React.FC<AdProps> = (p) => {
       {tpl === "in-use" && <DarkStage p={p} />}
       {tpl === "in-use" && p.plan.creator?.broll && (() => {
         const st = scenes(p.plan).filter((x) => x.type === "step");
-        return <Sequence from={st[0].from} durationInFrames={st.reduce((n, x) => n + x.frames, 0)}><CreatorBroll files={p.files ?? "/files/"} file={p.plan.creator.broll} shake={p.plan.effect === "genz-shake"} /></Sequence>;
+        return <Sequence from={st[0].from} durationInFrames={st.reduce((n, x) => n + x.frames, 0)}><CreatorBroll files={p.files ?? "/files/"} file={p.plan.creator.broll} /></Sequence>;
       })()}
       {tpl === "steps" && stockBg(p) && <Backdrop files={p.files ?? "/files/"} file={stockBg(p)!} dim={0.2} />}
       {scenes(p.plan).map((s, i) => <Sequence key={i} from={s.from} durationInFrames={s.frames}>{scene(s)}</Sequence>)}

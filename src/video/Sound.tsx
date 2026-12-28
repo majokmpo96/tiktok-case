@@ -3,23 +3,29 @@
 import React from "react";
 import { Audio, Sequence, interpolate } from "remotion";
 import { FPS, pauseOf, type Plan } from "../plan";
-import { madeFor, musicOf, nativeScenes, spoken, voiceOf } from "../sound";
+import { creatorLine, madeFor, musicOf, spoken, ttsVoiceOf } from "../sound";
 import { scenes, totalFrames } from "../timeline";
 
 const LEAD = 5; // frames into a scene before its line starts
 
 export function Soundtrack({ plan, files }: { plan: Plan; files: string }) {
-  const all = scenes(plan), total = totalFrames(plan), voice = voiceOf(plan), mood = musicOf(plan);
-  const now = new Map(spoken(plan).map((l) => [l.scene, l.text]));
-  const said = voice ? plan.audio.lines.filter((l) => now.get(l.scene) === l.text && madeFor(l.file) === voice && all[l.scene]) : [];
+  const all = scenes(plan), total = totalFrames(plan), stock = ttsVoiceOf(plan), mood = musicOf(plan);
+  // Each scene's line: the creator's own take when there is one for its current text, else the stock voice's clip.
+  const said = spoken(plan).flatMap((w) => {
+    if (!all[w.scene]) return [];
+    const own = creatorLine(plan, w.scene, w.text);
+    if (own) return [{ ...own, own: true }];
+    const made = stock ? plan.audio.lines.find((l) => l.scene === w.scene && l.text === w.text && madeFor(l.file) === stock) : null;
+    return made ? [{ ...made, lead: null, own: false }] : [];
+  });
   const lines = said.map((l) => {
-    // The Millennial pause keeps the hook silent for its first second.
-    const s = all[l.scene], lead = LEAD + (s.type === "hook" ? pauseOf(plan) : 0), room = Math.max(0.5, (s.frames - lead - 4) / FPS);
+    // Her own lines start where she says them in the shot, in sync with her lips. Stock lines wait for the
+    // Millennial pause or the phone being propped up.
+    const s = all[l.scene], lead = l.lead != null ? Math.round(l.lead * FPS) : LEAD + (s.type === "hook" ? pauseOf(plan) : 0), room = Math.max(0.5, (s.frames - lead - 4) / FPS);
     const rate = Math.min(1.3, Math.max(1, l.seconds / room)); // a long line is read a little faster, never cut mid-word if it fits
     return { ...l, from: s.from + lead, frames: s.frames - lead, rate, end: s.from + lead + Math.ceil((l.seconds / rate) * FPS) };
   });
-  // The creator's own voice counts as speech too, so the music drops under it.
-  const talk = [...lines, ...nativeScenes(plan).map((i) => ({ from: all[i].from, end: all[i].from + all[i].frames }))];
+  const talk = lines;
   const duck = (f: number) => {
     let d = 0;
     for (const l of talk) {

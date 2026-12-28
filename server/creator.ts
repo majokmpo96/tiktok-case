@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { H, W, pauseOf, planSchema, type Plan } from "../src/plan";
-import { speakable } from "../src/sound";
+import { spoken } from "../src/sound";
 import { scenes } from "../src/timeline";
 import { genai } from "./audio";
 import { abs, once } from "./media";
@@ -20,7 +20,7 @@ export class CreatorFailed extends PhotoFailed {}
 const hash = (...parts: string[]) => createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 20);
 
 const PERSON = "a woman in her late twenties with shoulder-length dark hair and a relaxed oversized cream sweater, in her bright, lived-in bedroom";
-const RULES = "Vertical 9:16 selfie video filmed on a phone's front camera, natural window light, realistic skin, handheld, authentic TikTok creator style. "
+const RULES = "Vertical 9:16 selfie video filmed on a phone's front camera, natural window light, realistic skin, authentic TikTok creator style. "
   + "Sound: only her own voice in a quiet room. No music, no singing, no narrator, no other voices or sound effects. "
   + "If she holds a phone, its screen faces away from the camera and is never visible. No text, captions, logos, watermarks or on-screen graphics. No other people.";
 
@@ -61,13 +61,11 @@ async function film(name: string, prompt: string, seconds: number, image: Buffer
 }
 
 /**
- * What the creator says in a clip, as a listening model hears it, and whether her voice is the only sound in it.
- * A clip with music, singing or a second voice is never played with its own sound. "" when it can't tell.
+ * What is said in a WAV, as a listening model hears it, and whether one voice is the only sound in it. A line with
+ * music, singing or a second voice is never used. "" when it can't tell.
  */
-async function heard(file: string, signal: AbortSignal): Promise<{ said: string; clean: boolean }> {
-  const wav = `${abs(file)}.heard.wav`;
-  try { await run("ffmpeg", ["-y", "-loglevel", "error", "-i", abs(file), "-vn", "-ac", "1", "-ar", "16000", wav]); } catch { return { said: "", clean: false }; }
-  const audio = (await readFile(wav)).toString("base64"); await rm(wav, { force: true });
+async function heard(wav: string, signal: AbortSignal): Promise<{ said: string; clean: boolean }> {
+  const audio = (await readFile(wav)).toString("base64");
   const r = await fetch(`${ENDPOINT}/v1beta/models/${HEAR}:generateContent`, {
     method: "POST", signal, headers: { "content-type": "application/json", "x-goog-api-key": geminiKey() },
     body: JSON.stringify({ contents: [{ role: "user", parts: [
@@ -81,6 +79,32 @@ async function heard(file: string, signal: AbortSignal): Promise<{ said: string;
   return { said: rest.join(" ").trim(), clean: /^\W*CLEAN\b/i.test(first) };
 }
 
+/** Stretches of speech in a take, as [start, end] seconds, split where the sound drops to silence. */
+export function speechParts(log: string, duration: number): [number, number][] {
+  const quiet: [number, number][] = [];
+  let open: number | null = null;
+  for (const m of log.matchAll(/silence_(start|end): (-?[\d.]+)/g)) {
+    const t = Math.max(0, Number(m[2]));
+    if (m[1] === "start") open = t; else { quiet.push([open ?? 0, t]); open = null; }
+  }
+  if (open !== null) quiet.push([open, duration]);
+  const out: [number, number][] = [];
+  let at = 0;
+  for (const [a, b] of quiet) { if (a - at >= 0.3) out.push([at, a]); at = b; }
+  if (duration - at >= 0.3) out.push([at, duration]);
+  return out;
+}
+/** Joins the closest stretches until there is one per line. Null when there are fewer stretches than lines. */
+export function toLines(parts: [number, number][], n: number): [number, number][] | null {
+  const p = parts.map((x) => [...x] as [number, number]);
+  while (p.length > n) {
+    let k = 0;
+    for (let i = 1; i < p.length - 1; i++) if (p[i + 1][0] - p[i][1] < p[k + 1][0] - p[k][1]) k = i;
+    p.splice(k, 2, [p[k][0], p[k + 1][1]]);
+  }
+  return p.length === n ? p : null;
+}
+
 /** The same words in the same order, ignoring case and punctuation; at most two filler words around them. */
 export function saysLine(said: string, line: string) {
   const words = (s: string) => s.toLowerCase().replace(/[$€£]/g, " ").match(/[\p{L}\p{N}]+(?:['’][\p{L}]+)?/gu) ?? [];
@@ -91,40 +115,103 @@ export function saysLine(said: string, line: string) {
   return i === want.length;
 }
 
-/** Films a spoken clip, checks what was said, and tries once more if it doesn't match. */
-async function speaking(name: string, line: string, action: string, seconds: number, image: Buffer | null, signal: AbortSignal) {
-  for (const attempt of [0, 1]) {
-    const say = `She ${action} and says, clearly and naturally in English, exactly these words and nothing else: "${line}"`;
-    const file = await film(name, `${image ? "The same woman from the image, same room and clothes. " : `${PERSON}. `}${say}. ${RULES}${attempt ? " Say only the quoted words." : ""}`, seconds, image, true, signal);
-    const h = await heard(file, signal);
-    if (h.clean && saysLine(h.said, line)) return { file, says: line };
-    if (attempt) return { file, says: "" };
+type Line = { scene: number; text: string; type: string };
+type Cut = Line & { file: string; seconds: number; start: number; take: string };
+const OPENING: Record<string, string> = {
+  none: "She holds the phone at arm's length, handheld, and looks straight into the camera with curious energy, like starting a story for her followers.",
+  "millennial-pause": "She holds the phone at arm's length, handheld. She first looks silently into the camera for about one second with a slightly awkward, knowing smile, saying nothing.",
+  "genz-shake": "The video opens as she props the phone up against something on a shelf to film herself: for the first second the frame wobbles, tilts and settles naturally while her hand adjusts and lets go of the phone, then she steps back into frame. From then on the phone stays put.",
+};
+const WORDS_PER_SECOND = 2.7, GAP = 0.8;
+const estimate = (lines: Line[], lead: number) => lead + lines.reduce((n, l) => n + l.text.split(/\s+/).length / WORDS_PER_SECOND, 0) + GAP * (lines.length - 1) + 0.8;
+
+/** Lines split into takes of up to 15 seconds, in order. */
+function takesOf(lines: Line[], lead: number): Line[][] {
+  const out: Line[][] = [[]];
+  for (const l of lines) {
+    const cur = out[out.length - 1];
+    if (cur.length && estimate([...cur, l], out.length === 1 ? lead : 0) > 14.5) out.push([l]); else cur.push(l);
   }
-  throw new Error("unreachable");
+  return out;
 }
 
-/** The plan with its creator clips: hook, verdict and b-roll, and a still for the picture-in-picture. Throws CreatorFailed. */
+/**
+ * Films one take of her saying `lines` in order with a pause between them, splits it at the pauses, and keeps each
+ * line she says word for word with nothing else on the sound. Tries the take once more if it can't be split.
+ */
+async function take(n: number, lines: Line[], plan: Plan, image: Buffer | null, signal: AbortSignal): Promise<{ file: string; cuts: Cut[] }> {
+  const lead = n === 0 ? pauseOf(plan) / 30 : 0;
+  const script = lines.map((l, i) => `${i + 1}. "${l.text}"`).join(" ");
+  const happy = lines.findIndex((l) => l.type === "reward");
+  let file = "";
+  for (const attempt of [0, 1]) {
+    const who = image ? "The same woman from the image, same room, clothes and voice, keeps talking to her phone's camera, handheld." : `${PERSON}. ${OPENING[plan.effect] ?? OPENING.none}`;
+    const prompt = `${who} She talks to her followers about an app she just tried, saying exactly these lines in this order and nothing else, clearly and naturally in English, with a clear pause of about one second between lines: ${script}.`
+      + (happy >= 0 ? ` When she says line ${happy + 1} she lights up, genuinely surprised and happy.` : "") + ` ${RULES}${attempt ? " Pause clearly between lines." : ""}`;
+    file = await film(`take${n + 1}`, prompt, Math.min(15, Math.ceil(estimate(lines, lead))), image, true, signal);
+    const length = Number((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", abs(file)])).stdout.trim()) || 0;
+    const { stderr } = await run("ffmpeg", ["-hide_banner", "-nostats", "-i", abs(file), "-vn", "-af", "silencedetect=noise=-32dB:d=0.35", "-f", "null", "-"], { maxBuffer: 1 << 22 });
+    // The first part of a take with an effect is the pause or the phone being set down: no line starts before it.
+    const parts = toLines(speechParts(stderr, length).filter(([, b]) => b > lead + 0.2), lines.length);
+    if (!parts) continue;
+    const cuts = await Promise.all(lines.map(async (l, i) => {
+      const [a, b] = parts[i], start = Math.max(0, a - 0.06), end = Math.min(length, b + 0.12);
+      const out = `audio/voice-creator-${hash("t1", file, String(i), l.text)}.wav`;
+      await once(out, (tmp) => run("ffmpeg", ["-y", "-loglevel", "error", "-ss", start.toFixed(3), "-to", end.toFixed(3), "-i", abs(file), "-vn",
+        "-af", "loudnorm=I=-15:TP=-1.5", "-ar", "48000", "-ac", "1", "-f", "wav", tmp]));
+      const h = await heard(abs(out), signal);
+      return h.clean && saysLine(h.said, l.text) ? { ...l, file: out, seconds: end - start, start, take: file } : null;
+    }));
+    return { file, cuts: cuts.filter((c): c is Cut => !!c) };
+  }
+  return { file, cuts: [] };
+}
+
+/** Gives a scene at least `need` seconds, taken from the steps (never below 2.4 s each), so the length stays as chosen. */
+function stretch(plan: Plan, key: "hook" | "reward", need: number): Plan {
+  const p = structuredClone(plan), max = key === "hook" ? 6 : 5;
+  let short = Math.min(max, Math.ceil(need * 10) / 10) - p[key].duration;
+  for (let moved = true; short > 0.05 && moved; ) {
+    moved = false;
+    for (const s of p.steps) if (short > 0.05 && s.duration > 2.45) { s.duration = Math.round((s.duration - 0.1) * 10) / 10; p[key].duration = Math.round((p[key].duration + 0.1) * 10) / 10; short -= 0.1; moved = true; }
+  }
+  return p;
+}
+
+/** The plan with its creator: her take(s), her own voice lines, room b-roll and a still. Throws CreatorFailed. */
 export async function creatorFor(plan: Plan, onStep: (text: string) => void = () => {}): Promise<Plan> {
   if (plan.template !== "in-use") return plan;
   if (!geminiKey()) throw new CreatorFailed("No Gemini key on the server, so this review has no creator.");
-  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 480_000);
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 600_000);
   try {
-    const all = scenes(plan), secs = (type: string) => all.filter((s) => s.type === type).reduce((n, s) => n + s.frames, 0) / 30;
-    const hookLine = speakable(plan.hook.text), verdictLine = speakable(plan.reward.text);
-    // Millennial pause: she holds a silent, slightly awkward beat to camera before she speaks, as the trend does.
-    const opening = pauseOf(plan)
-      ? "first looks silently into the camera for about one second with a slightly awkward, knowing smile, saying nothing, then starts with curious energy, like starting a story for her followers,"
-      : "looks straight into the camera with curious energy, like starting a story for her followers,";
-    const hook = await speaking("hook", hookLine, opening, secs("hook"), null, ctrl.signal);
-    onStep("Creator hook filmed");
-    const face = `photos/creator-face-${hash(hook.file)}.jpg`;
-    await once(face, (tmp) => run("ffmpeg", ["-y", "-loglevel", "error", "-ss", "0.8", "-i", abs(hook.file), "-frames:v", "1", "-q:v", "3", tmp]));
+    const all = scenes(plan);
+    const lines: Line[] = spoken(plan).map((l) => ({ ...l, type: all[l.scene].type }));
+    const [first, ...rest] = takesOf(lines, pauseOf(plan) / 30);
+    const one = await take(0, first, plan, null, ctrl.signal);
+    onStep("Creator filmed");
+    const face = `photos/creator-face-${hash(one.file)}.jpg`;
+    await once(face, (tmp) => run("ffmpeg", ["-y", "-loglevel", "error", "-ss", String(pauseOf(plan) / 30 + 0.8), "-i", abs(one.file), "-frames:v", "1", "-q:v", "3", tmp]));
     const still = await readFile(abs(face));
-    const [verdict, broll] = await Promise.all([
-      speaking("verdict", verdictLine, "lights up, genuinely surprised and happy, then", secs("reward"), still, ctrl.signal).then((x) => (onStep("Creator verdict filmed"), x)),
-      film("broll", `The same room from the image, with the woman out of frame: a slow handheld pan across her clothes rail and bed in soft daylight. No people. ${RULES}`, Math.min(15, secs("step")), still, false, ctrl.signal).then((x) => (onStep("B-roll filmed"), x)),
+    const steps = all.filter((s) => s.type === "step").reduce((n, s) => n + s.frames, 0) / 30;
+    const [more, broll] = await Promise.all([
+      Promise.all(rest.map((chunk, i) => take(i + 1, chunk, plan, still, ctrl.signal))),
+      film("broll", `The same room from the image, with the woman out of frame: a slow handheld pan across her clothes rail and bed in soft daylight. No people. ${RULES}`, Math.min(15, steps), still, false, ctrl.signal).then((x) => (onStep("B-roll filmed"), x)),
     ]);
-    return planSchema.parse({ ...plan, creator: { hook: hook.file, verdict: verdict.file, broll, face, hookSays: hook.says, verdictSays: verdict.says } });
+    const cuts = [one, ...more].flatMap((t) => t.cuts);
+    const hookCut = cuts.find((c) => c.type === "hook" && c.take === one.file);
+    const verdictCut = cuts.find((c) => c.type === "reward");
+    // The payoff shows the take from just before she says it. Without her line there, it shows the app screen as usual.
+    const verdictAt = verdictCut ? Math.max(0, verdictCut.start - 0.3) : 0;
+    let out: Plan = { ...plan, creator: {
+      hook: one.file, verdict: verdictCut?.take ?? null, broll, face, verdictAt,
+      lines: cuts.map((c) => ({ scene: c.scene, text: c.text, file: c.file, seconds: c.seconds,
+        lead: c === hookCut ? c.start : c === verdictCut ? c.start - verdictAt : null })),
+    } };
+    // Her hook and payoff must fit their scenes at her own pace, so her lips and voice stay together.
+    if (hookCut) out = stretch(out, "hook", hookCut.start + hookCut.seconds + 0.25);
+    if (verdictCut) out = stretch(out, "reward", verdictCut.start - verdictAt + verdictCut.seconds + 0.3);
+    if (cuts.length < lines.length) onStep(`Her own voice says ${cuts.length} of ${lines.length} lines; a similar voice reads the rest`);
+    return planSchema.parse(out);
   } catch (e) {
     ctrl.abort();
     if (e instanceof CreatorFailed) throw e;

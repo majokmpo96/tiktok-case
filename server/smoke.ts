@@ -36,7 +36,25 @@ execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f
 execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=720x1280:r=24:d=6", "-f", "lavfi", "-i", "sine=f=300:d=6", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path.join(tmp, "c.mp4")]);
 const speech = readFileSync(path.join(tmp, "v.pcm")).toString("base64"), music = readFileSync(path.join(tmp, "m.mp3")).toString("base64"), clip = readFileSync(path.join(tmp, "c.mp4")).toString("base64");
 // The video model "says" the line it was asked for; the stand-in transcription hears the last such line.
-let filmed = 0, lastLine = "", paused = false;
+// A take says each line as its own tone, with silence between: the stand-in listener knows a line by its tone.
+let filmed = 0, paused = false, propped = false;
+const tones: { hz: number; text: string }[] = [];
+function takeClip(lines: string[], lead: number) {
+  const parts = lines.map((text) => { const hz = 300 + 60 * tones.length; tones.push({ hz, text }); return hz; });
+  const dur = lead + lines.length * 1.6 + 0.6, f = path.join(tmp, `take${filmed}.mp4`);
+  const expr = parts.map((hz, i) => `between(t\\,${(lead + i * 1.6).toFixed(2)}\\,${(lead + i * 1.6 + 0.8).toFixed(2)})*sin(2*PI*${hz}*t)`).join("+");
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", `testsrc2=s=720x1280:r=24:d=${dur}`, "-f", "lavfi", "-i", `aevalsrc=0.5*(${expr}):s=24000:d=${dur}`, "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", f]);
+  return readFileSync(f).toString("base64");
+}
+/** The tone in a WAV line (48 kHz mono 16-bit), from its zero crossings while loud. */
+function toneOf(b64: string) {
+  const buf = Buffer.from(b64, "base64"), at = buf.indexOf("data") + 8, rate = buf.readUInt32LE(24);
+  const x: number[] = []; for (let i = at; i + 1 < buf.length; i += 2) x.push(buf.readInt16LE(i));
+  const loud = x.map((v, i) => (Math.abs(v) > 2000 ? i : -1)).filter((i) => i >= 0);
+  if (!loud.length) return 0;
+  let n = 0; for (let i = loud[0] + 1; i <= loud[loud.length - 1]; i++) if ((x[i - 1] < 0) !== (x[i] < 0)) n++;
+  return n / 2 / ((loud[loud.length - 1] - loud[0]) / rate);
+}
 let photos = 0, voiced = 0, scored = 0;
 const gemini = http.createServer((q, r) => { let body = ""; q.on("data", (c) => (body += c)).on("end", () => {
   r.setHeader("content-type", "application/json");
@@ -45,12 +63,17 @@ const gemini = http.createServer((q, r) => { let body = ""; q.on("data", (c) => 
     const req = JSON.parse(body), text = typeof req.input === "string" ? req.input : req.input.find((x: any) => x.type === "text").text;
     assert.match(text, /screen faces away from the camera/, "the creator's phone never shows a made-up screen");
     if (/looks silently into the camera/.test(text)) paused = true;
-    const said = /exactly these words and nothing else: "([^"]*)"/.exec(text); if (said) lastLine = said[1];
+    if (/props the phone up/.test(text)) propped = true;
+    const lines = [...text.matchAll(/\d+\. "([^"]*)"/g)].map((m) => m[1]);
     filmed++;
-    r.end(JSON.stringify({ id: `c${filmed}`, status: "completed", steps: [{ type: "model_output", content: [{ type: "video", mime_type: "video/mp4", data: clip }] }] }));
+    const data = lines.length ? takeClip(lines, /silently|props the phone/.test(text) ? 1.1 : 0.3) : clip;
+    r.end(JSON.stringify({ id: `c${filmed}`, status: "completed", steps: [{ type: "model_output", content: [{ type: "video", mime_type: "video/mp4", data }] }] }));
     return;
   }
-  if (/Transcribe the speech/.test(body)) { r.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: `CLEAN\n${lastLine}` }] } }] })); return; }
+  if (/Transcribe the speech/.test(body)) {
+    const hz = toneOf(JSON.parse(body).contents[0].parts[1].inlineData.data), near = tones.find((t) => Math.abs(t.hz - hz) < 20);
+    r.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: `CLEAN\n${near?.text ?? ""}` }] } }] })); return;
+  }
   if (/Is there any singing/.test(body)) { r.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: "NO VOICE" }] } }] })); return; }
   if (/\/interactions/.test(q.url ?? "")) {
     const req = JSON.parse(body || "{}"), input = req.input?.[0];
@@ -121,7 +144,7 @@ assert.equal(row.status, "published"); assert.ok(row.videoSeconds >= 15 && row.r
 console.log("published and listed", secs());
 
 if (process.env.EXPECT_PHOTOS !== "0") {
-  // Creator review: the creator says the hook and the verdict in their own voice; the steps keep the real screens.
+  // Creator review: one take of the creator saying every line, cut into her own voice lines; the steps keep the real screens.
   calls = 0;
   const { id: rid } = await send("POST", "/api/projects", { template: "in-use", sample: true });
   const R = `/api/projects/${rid}`;
@@ -133,15 +156,21 @@ if (process.env.EXPECT_PHOTOS !== "0") {
   assert.ok(c.hook && c.verdict && c.broll && c.face, JSON.stringify(g.job.log));
   assert.equal(g.plan.effect, "millennial-pause"); assert.ok(paused, "the hook was filmed with the silent beat");
   assert.ok(g.plan.hook.duration >= 3, `the hook has a second more for the pause (${g.plan.hook.duration})`);
-  assert.equal(c.hookSays, g.plan.hook.text.replace(/["“”]/g, "")); assert.equal(c.verdictSays, g.plan.reward.text);
-  assert.equal(g.plan.audio.lines.length, g.plan.steps.length + 1, "the voiceover skips what the creator says");
+  assert.equal(c.lines.length, g.plan.steps.length + 3, `every line is in her own voice: ${JSON.stringify(g.job.log)}`);
+  assert.ok(c.lines.every((l: any, i: number) => l.scene === i && /^audio\/voice-creator-/.test(l.file)));
+  assert.equal(g.plan.audio.lines.length, 0, "no stock voice is needed");
+  assert.ok(c.lines[0].lead > 1, `her hook starts after the pause (${c.lines[0].lead})`);
   const { id: rv } = await send("POST", `${R}/render`, { purpose: "audit" });
   const done = await wait("the creator review audit", 420, async () => { const x = (await get(R)).versions.find((y: any) => y.id === rv); return (x.stage === "done" || x.stage === "error") && x; });
   assert.equal(done.stage, "done", done.error); assert.equal(done.report.status, "pass", JSON.stringify(done.report.findings));
   assert.ok(!done.report.checkpoints.some((k: any) => k.label === "Hook"), "the creator hook shows no screen to check");
   console.log("creator review filmed", filmed, "clips, audited", secs());
-  // Gen Z shake moves the creator's footage only: the screens still pass the audit untouched.
+  // Gen Z shake is filmed: she props the phone up before she talks. The screens still pass the audit untouched.
   await send("PATCH", R, { effect: "genz-shake" });
+  calls = 0;
+  await send("POST", `${R}/generate`, {});
+  const g2 = await wait("the propped-up creator review", 300, async () => { const x = await get(R); return x.job?.finishedAt && x.job.startedAt !== g.job.startedAt && x; });
+  assert.equal(g2.job.error, undefined, g2.job.error); assert.ok(propped, "the take opens with the phone being propped up");
   const { id: rs } = await send("POST", `${R}/render`, { purpose: "audit" });
   const shook = await wait("the shaken creator review", 420, async () => { const x = (await get(R)).versions.find((y: any) => y.id === rs); return (x.stage === "done" || x.stage === "error") && x; });
   assert.equal(shook.stage, "done", shook.error); assert.equal(shook.report.status, "pass", JSON.stringify(shook.report.findings));

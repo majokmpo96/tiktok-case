@@ -9,7 +9,7 @@ export const LENGTHS = [15, 18, 20] as const;
 const EFFECT_HINT: Record<Effect, string> = {
   none: "Straight to the point",
   "millennial-pause": "A silent beat to camera before the hook",
-  "genz-shake": "Camera shake and zoom punches on the beats",
+  "genz-shake": "She props the phone up: it wobbles into place, then she talks",
 };
 
 export function Brief({ p, setProject, fail }: { p: ProjectView; setProject: (p: ProjectView) => void; fail: (e: unknown) => void }) {
@@ -40,7 +40,7 @@ export function Brief({ p, setProject, fail }: { p: ProjectView; setProject: (p:
         <div className="lengths effects" role="radiogroup" aria-label="Creator effect">
           {EFFECTS.map((e) => <button key={e} role="radio" aria-checked={effect === e} className={`length ${effect === e ? "on" : ""}`} onClick={() => setEffect(e)}><b>{EFFECT_NAMES[e]}</b><span>{EFFECT_HINT[e]}</span></button>)}
         </div>
-        <p className="note">Applies to the creator's shots only. Your app screens never shake or zoom, so the design audit stays exact.</p>
+        <p className="note">Filmed into the creator's opening shot. Your app screens never move, so the design audit stays exact.</p>
       </section>}
 
       <section className="block">

@@ -53,7 +53,7 @@ function Audit({ p, v, onApprove }: { p: ProjectView; v: Version; onApprove: () 
 }
 
 const MOOD_LABEL: Record<string, string> = { upbeat: "Upbeat pop", chill: "Chill lo-fi", cinematic: "Cinematic", off: "No music" };
-const VOICE_LABEL: Record<string, string> = { upbeat: "Upbeat", friendly: "Friendly", warm: "Warm", off: "No voiceover" };
+const VOICE_LABEL: Record<string, string> = { creator: "Creator's own voice", upbeat: "Upbeat", friendly: "Friendly", warm: "Warm", off: "No voiceover" };
 
 /** Music mood and voice. "Auto" follows the template. Files are made on the server for the current copy. */
 function SoundPanel({ p, plan, working, setProject, fail, flush }: { p: ProjectView; plan: Plan; working: boolean; setProject: (x: ProjectView) => void; fail: (e: unknown) => void; flush: () => Promise<void> }) {
@@ -64,17 +64,22 @@ function SoundPanel({ p, plan, working, setProject, fail, flush }: { p: ProjectV
     try { await flush(); const r = await api<ProjectView & { audioNote: string | null }>(`/api/projects/${p.id}/audio`, json("POST", { music, voice })); setProject(r); setNote(r.audioNote); }
     catch (e) { fail(e); } finally { setBusy(false); }
   };
-  const has = !!plan.audio.bed || plan.audio.lines.length > 0;
+  const own = plan.template === "in-use" && plan.creator.lines.length > 0;
+  const autoVoice = own ? "creator" : auto.voice;
+  const has = !!plan.audio.bed || plan.audio.lines.length > 0 || (own && voiceOf(plan) === "creator");
+  const said = voiceOf(plan) === "creator"
+    ? `her own voice${plan.audio.lines.length ? `, with a similar voice on ${plan.audio.lines.length} line${plan.audio.lines.length > 1 ? "s" : ""} she didn't say on camera` : ""}`
+    : voiceOf(plan) ? `${plan.audio.lines.length} voiceover lines` : "no voiceover";
   return <section className="block sound">
     <h3>Music and voiceover</h3>
     <div className="two">
       <label>Music<select value={plan.audio.music} disabled={busy || working} onChange={(e) => pick(e.target.value, plan.audio.voice)}>
         {MUSIC_MOODS.map((m) => <option key={m} value={m}>{m === "auto" ? `Auto · ${MOOD_LABEL[auto.music]}` : MOOD_LABEL[m]}</option>)}</select></label>
       <label>Voice<select value={plan.audio.voice} disabled={busy || working} onChange={(e) => pick(plan.audio.music, e.target.value)}>
-        {VOICES.map((v) => <option key={v} value={v}>{v === "auto" ? `Auto · ${VOICE_LABEL[auto.voice]}` : VOICE_LABEL[v]}</option>)}</select></label>
+        {VOICES.filter((v) => v !== "creator" || own).map((v) => <option key={v} value={v}>{v === "auto" ? `Auto · ${VOICE_LABEL[autoVoice]}` : VOICE_LABEL[v]}</option>)}</select></label>
     </div>
     <p className="note">{busy ? "Making the music and voiceover…"
-      : note ?? (has ? `${musicOf(plan) ? MOOD_LABEL[musicOf(plan)!] : "No music"} · ${voiceOf(plan) ? `${plan.audio.lines.length} voiceover lines` : "no voiceover"}. Unmute the preview to hear it. The voice reads your on-screen copy, word for word.`
+      : note ?? (has ? `${musicOf(plan) ? MOOD_LABEL[musicOf(plan)!] : "No music"} · ${said}. Unmute the preview to hear it. The voice says your on-screen copy, word for word.`
       : musicOf(plan) || voiceOf(plan) ? "Not made yet: it's made when you render, or pick a mood or voice now." : "This video is silent.")}</p>
   </section>;
 }

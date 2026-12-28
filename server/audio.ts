@@ -6,7 +6,7 @@ import { rm, writeFile } from "node:fs/promises";
 import { GoogleGenAI } from "@google/genai";
 import { promisify } from "node:util";
 import { planSchema, type Plan } from "../src/plan";
-import { musicOf, spoken, voiceOf } from "../src/sound";
+import { musicOf, ttsVoiceOf, ttsWanted } from "../src/sound";
 import { totalSeconds } from "../src/plan";
 import { abs, once } from "./media";
 import { geminiKey, PhotoFailed, refusal } from "./photos";
@@ -138,7 +138,7 @@ export async function audioFor(plan: Plan, onStep: (text: string) => void = () =
   if (!geminiKey()) throw new AudioFailed("No Gemini key on the server, so this video has no music or voiceover.");
   const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 150_000);
   try {
-    const mood = musicOf(plan), voice = voiceOf(plan), lines = voice ? spoken(plan) : [];
+    const mood = musicOf(plan), voice = ttsVoiceOf(plan), lines = ttsWanted(plan);
     const [file, made] = await Promise.all([
       mood ? bed(mood, plan.template, totalSeconds(plan), ctrl.signal).then((f) => (onStep("Music ready"), f)) : null,
       Promise.all(lines.map(async (l) => ({ ...l, ...(await line(voice!, l.text, ctrl.signal)) }))).then((x) => (lines.length && onStep("Voiceover ready"), x)),
