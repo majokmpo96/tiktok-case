@@ -146,7 +146,8 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
           <p className="meta">{template(p.template).name} · {totalSeconds(plan).toFixed(1)}s · preview</p>
         </> : <div className="generating" role="status">
           <p className="kicker">Step 4 of 5</p>
-          <h2>{job?.error ? "Generation stopped" : "Generating your video"}</h2>
+          <h2>{job?.error ? "Generation stopped" : generating || !plan ? "Generating your video" : "This video can't be shown"}</h2>
+          {!generating && plan && !job?.error && <p className="note">This page has an older version of the editor. <button className="btn link" onClick={() => location.reload()}>Reload the page</button></p>}
           {job && <Elapsed since={job.startedAt} until={job.finishedAt} />}
           <ol className="stages">
             <li className="done">Screens read</li>

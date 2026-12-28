@@ -10,7 +10,7 @@ import { Loader, Mark } from "./Mark";
 import { References } from "./References";
 import { Review } from "./Review";
 import { Templates } from "./Templates";
-import { api, go, json } from "./api";
+import { api, go, json, onBeforeReload } from "./api";
 
 const useRoute = () => {
   const [hash, setHash] = useState(location.hash.slice(1) || "/");
@@ -41,11 +41,14 @@ function ProjectPage({ id, page, fail }: { id: string; page: string; fail: (e: u
   const was = useRef(false);
   useEffect(() => { if (was.current && p && !(p.job && !p.job.finishedAt)) setPlan(p.plan); was.current = !!(p?.job && !p.job.finishedAt); }, [p]);
 
+  useEffect(() => onBeforeReload(() => flushRef.current()), []);
+  const flushRef = useRef<() => Promise<void>>(async () => {});
   const flush = useCallback(async () => {
     clearTimeout(timer.current);
     const next = pending.current; pending.current = null;
     if (next) await api(`/api/projects/${id}/plan`, json("PUT", next));
   }, [id]);
+  flushRef.current = flush;
   const edit = (next: Plan) => {
     setPlan(next); pending.current = next;
     clearTimeout(timer.current);

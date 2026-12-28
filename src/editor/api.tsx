@@ -1,7 +1,22 @@
 import React, { useEffect, useState } from "react";
 
+/** The editor build running in this tab: the hashed name of its own script. */
+const mine = (() => { try { return new URL((document.querySelector('script[type="module"][src*="/assets/"]') as HTMLScriptElement | null)?.src ?? "").pathname; } catch { return ""; } })();
+let beforeReload: () => Promise<void> = async () => {};
+/** Saves pending edits before the tab reloads into a newer editor. */
+export const onBeforeReload = (f: () => Promise<void>) => { beforeReload = f; };
+let reloading = false;
+/** After a deploy, an open tab still runs the old editor, which can't read plans the new server writes: it reloads, once per build. */
+function checkBuild(r: Response) {
+  const theirs = r.headers.get("x-editor-build");
+  if (!mine || !theirs || theirs === mine || reloading || sessionStorage.getItem("reloadedFor") === theirs) return;
+  reloading = true; sessionStorage.setItem("reloadedFor", theirs);
+  beforeReload().catch(() => {}).finally(() => location.reload());
+}
+
 export const api = async <T = any,>(url: string, init?: RequestInit): Promise<T> => {
   const r = await fetch(url, init);
+  checkBuild(r);
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(body.error ?? "The server didn't respond."), { gone: !!body.gone });
   return body;

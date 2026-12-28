@@ -68,6 +68,9 @@ const internal = `http://127.0.0.1:${(loopback.address() as { port: number }).po
 const app = express();
 app.use(express.json({ limit: "1mb" }));
 // For a host's health check. It says nothing about the projects.
+/** The editor build this server serves (its script's hashed name), so a tab left open across a deploy knows to reload. */
+const BUILD = (() => { try { return /src="(\/assets\/[^"]+\.js)"/.exec(readFileSync("dist/index.html", "utf8"))?.[1] ?? ""; } catch { return ""; } })();
+app.use("/api", (_q, r, n) => { if (BUILD) r.setHeader("x-editor-build", BUILD); n(); });
 app.get("/healthz", (_q, r) => { r.send("ok"); });
 // Browsers resend a saved password with requests that other sites trigger, so those are refused.
 app.use((q, r, next) => (q.method !== "GET" && q.headers["sec-fetch-site"] === "cross-site" ? void r.sendStatus(403) : next()));
@@ -363,7 +366,8 @@ app.post("/api/projects/:id/generate", async (q, r) => {
     }
     const assets = structuredClone(p.assets), base = structuredClone(first);
     await verifyAssets(Object.values(assets));
-    const catalog = catalogOf(assets, base.brief);
+    // The person's own files are the sources: the brief, the screens and the brand guidelines' text.
+    const catalog = catalogOf(assets, [base.brief, p.guidelines?.text?.slice(0, 15000) ?? ""].filter(Boolean).join("\n"));
     const images = Object.fromEntries(await Promise.all(catalog.screens.map(async (s) => [s.id, await jpegOf(s.asset)])));
     const g = p.guidelines, info = templateInfo(p.template);
     const context = `<template name="${info.name}">${info.description} ${GUIDANCE[p.template]}</template>`
