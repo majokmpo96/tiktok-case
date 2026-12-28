@@ -92,8 +92,14 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
     const s = scenes(plan).find((x) => (x.type === "step" ? x.step.id : x.type) === key);
     if (s) player.current?.seekTo(s.from + (s.type === "step" ? stepBeats(s.step, plan.template).tap - 2 : Math.min(s.frames - 1, 40)));
   };
+  // The version shown with the export screen. Export reuses an audited version of the same plan, which keeps purpose "audit".
+  const [exporting, setExporting] = useState<string | null>(null);
   const renderAs = async (purpose: "audit" | "export", simulate: string | null = null) => {
-    try { await flush(); const r = await api<{ id: string }>(`/api/projects/${p.id}/render`, json("POST", { purpose, simulate })); setShown(r.id); await refresh(); } catch (e) { fail(e); }
+    try {
+      await flush();
+      const r = await api<{ id: string }>(`/api/projects/${p.id}/render`, json("POST", { purpose, simulate }));
+      setExporting(purpose === "export" ? r.id : null); setShown(r.id); await refresh();
+    } catch (e) { fail(e); }
   };
   const again = async () => { try { await flush(); await api(`/api/projects/${p.id}/generate`, json("POST", { request: ask })); setAsk(""); await refresh(); } catch (e) { fail(e); } };
 
@@ -132,8 +138,8 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
         </div>
 
         {latest && running(latest) && <Progress v={latest} />}
-        {v && !running(v) && (v.purpose === "export" && cleared(v) ? <Publish p={p} v={v} setProject={setProject} fail={fail} /> : <Audit p={p} v={v} onApprove={() => api<ProjectView>(`/api/projects/${p.id}/versions/${v.id}/approve`, { method: "POST" }).then(setProject).catch(fail)} />)}
-        {v && !running(v) && v.purpose !== "export" && cleared(v) && <button className="btn" onClick={() => renderAs("export")}>Export this version</button>}
+        {v && !running(v) && ((v.purpose === "export" || v.id === exporting) && cleared(v) ? <Publish p={p} v={v} setProject={setProject} fail={fail} /> : <Audit p={p} v={v} onApprove={() => api<ProjectView>(`/api/projects/${p.id}/versions/${v.id}/approve`, { method: "POST" }).then(setProject).catch(fail)} />)}
+        {v && !running(v) && v.purpose !== "export" && v.id !== exporting && cleared(v) && <button className="btn" onClick={() => renderAs("export")}>Export this version</button>}
         {p.versions.length > 1 && <div className="tabs" aria-label="Versions">{p.versions.map((x) => <button key={x.id} aria-pressed={x.id === v?.id} onClick={() => setShown(x.id)}><i className={x.stage === "error" ? "fail" : x.report?.status ?? ""} />v{x.n}{x.simulate ? " test" : ""}</button>)}</div>}
 
         <section className="block">

@@ -220,13 +220,21 @@ export async function runQa(mp4: string, plan: Plan, assets: Record<string, Asse
       }
       // Safety net: digits that read differently even though pixels are within tolerance.
       if (!diff.boxes.length && needText) {
-        const digits = (ws: Word[]) => ws.filter((w) => w.conf > 80 && /\d/.test(w.text) && norm(w.text).length > 1).map((w) => norm(w.text));
-        // The reader may split "$45.00" into "$45" and "00", dropping the point, in one frame and not the other:
-        // compare letters and digits only, against the read text as one run. A changed digit still shows.
+        // Only a clear, different reading counts: a number the reader merely misses in the compressed frame is not flagged,
+        // since its pixels already match the upload.
         const bare = (t: string) => t.replace(/[^\p{L}\p{N}]/gu, "");
         const run = bare(gotWords.map((w) => norm(w.text)).join(""));
-        const lost = digits(refWords).filter((t) => !run.includes(bare(t)));
-        if (lost.length) local.push({ check: "legibility", status: "review", title: `“${lost.slice(0, 3).join("”, “")}” didn't read back clearly`, detail: "Pixels match your upload, but the text reader got a different result. Check it by eye.", where: cp.label });
+        const near = (a: Word, b: Word) => b.x < a.x + a.w && b.x + b.w > a.x && b.y < a.y + a.h && b.y + b.h > a.y;
+        const lost = refWords.filter((w) => w.conf > 80 && /\d/.test(w.text) && norm(w.text).length > 1 && !run.includes(bare(norm(w.text))))
+          .filter((w) => gotWords.some((g) => near(w, g) && g.conf > 80 && /\d/.test(g.text) && bare(norm(g.text)) !== bare(norm(w.text))))
+          ;
+        if (lost.length) {
+          // Show where: the first such number, cropped from the upload and from the video, as the other findings do.
+          const w = lost[0], b = pad({ x: w.x * ref.w, y: w.y * ref.h, w: w.w * ref.w, h: w.h * ref.h }, 40, ref.w, ref.h);
+          const file = (k: string) => `${evidenceDir}/${idx}-9-${k}.png`;
+          const saved = await Promise.all([png(ref).extract(b).png().toFile(abs(file("expected"))), png(got).extract(b).png().toFile(abs(file("actual")))]).then(() => true, () => false);
+          local.push({ check: "legibility", status: "review", title: `“${lost.slice(0, 3).map((x) => norm(x.text)).join("”, “")}” reads differently in the video`, detail: "The pixels match your upload, but the text reader read another number here. Compare the two crops by eye.", where: cp.label, ...(saved ? { expected: file("expected"), actual: file("actual") } : {}) });
+        }
       }
       const status: Status = local.some((x) => x.status === "fail") ? "fail" : local.length ? "review" : "pass";
       return { local, row: { label: cp.label, time: cp.frame / FPS, worst: Math.round(diff.worst * 10) / 10, status } };

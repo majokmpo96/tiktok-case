@@ -71,8 +71,8 @@ fieldset { border: 0; padding: 0; min-width: 0; }
 .generate b { display: block; font-size: 15px; } .generate span { font-size: 13px; color: var(--grey); }
 
 /* Steps 3 and 4: generate and review */
-.review { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(360px, 460px); min-height: calc(100vh - 110px); }
-.stage { background: var(--black); color: var(--white); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; position: sticky; top: 64px; height: calc(100vh - 110px); }
+.review { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(360px, 460px); min-height: calc(100dvh - var(--head, 64px)); }
+.stage { background: var(--black); color: var(--white); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; position: sticky; top: var(--head, 64px); height: calc(100dvh - var(--head, 64px)); }
 .fit { flex: 1; min-height: 0; width: 100%; display: grid; place-items: center; container-type: size; } .fit > div { border-radius: 14px; overflow: hidden; width: min(100cqw, 56.25cqh); aspect-ratio: 9 / 16; }
 .stage .meta { font-size: 13px; color: #b5b5b5; font-variant-numeric: tabular-nums; }
 .generating { text-align: center; display: grid; gap: 14px; justify-items: center; } .generating h2 { font-size: 34px; }

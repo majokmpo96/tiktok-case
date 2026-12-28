@@ -15,6 +15,12 @@ import { api, go, json } from "./api";
 const useRoute = () => {
   const [hash, setHash] = useState(location.hash.slice(1) || "/");
   useEffect(() => { const on = () => setHash(location.hash.slice(1) || "/"); addEventListener("hashchange", on); return () => removeEventListener("hashchange", on); }, []);
+  // The page knows the header's real height, so the review's video column fills exactly the space below it.
+  useEffect(() => {
+    const h = document.querySelector("header"); if (!h) return;
+    const set = () => document.documentElement.style.setProperty("--head", `${h.getBoundingClientRect().height}px`);
+    const o = new ResizeObserver(set); o.observe(h); set(); return () => o.disconnect();
+  }, [hash]);
   // A new step starts at the top, not where the last one was scrolled to (most noticeable on phones).
   const viewKey = hash.split("/").filter(Boolean).slice(0, 3).join("/");
   useEffect(() => { scrollTo({ top: 0, behavior: "instant" as ScrollBehavior }); }, [viewKey]);
