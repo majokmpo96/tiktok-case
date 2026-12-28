@@ -381,9 +381,12 @@ async function produce(p: Project, v: Version, assets: Record<string, Asset>) {
     const swap = v.simulate ? await damage(v.simulate as Damage, v.plan, assets, `${dir}/ui`) : null;
     if (swap) v.damaged = swap.what;
     // The audit is never told about the damage: it only gets the MP4 and the original uploads.
+    const t0 = Date.now();
     await render({ plan: v.plan, assets: urlsFor(assets, swap), files, stock: STOCK }, `${dir}/ad.mp4`, (n) => { v.progress = n; });
+    const t1 = Date.now();
     v.stage = "checking";
     v.report = await runQa(abs(`${dir}/ad.mp4`), v.plan, assets, dir);
+    console.log(`Version ${v.n} of ${p.id}: rendered in ${((t1 - t0) / 1000).toFixed(0)}s, audited in ${((Date.now() - t1) / 1000).toFixed(0)}s`);
     v.file = `${dir}/ad.mp4`;
     v.stage = "done";
   } catch (e) {

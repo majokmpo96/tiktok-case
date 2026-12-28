@@ -38,7 +38,8 @@ export function Soundtrack({ plan, files }: { plan: Plan; files: string }) {
   return <>
     {bed && <Audio src={files + bed} volume={(f) => {
       const fade = interpolate(f, [0, 8, total - 30, total - 1], [0, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-      return fade * interpolate(duck(f), [0, 1], [0.55, 0.2]);
+      // Music well under the voice, and lower still while anyone speaks.
+      return fade * interpolate(duck(f), [0, 1], [0.32, 0.1]);
     }} />}
     {lines.map((l) => <Sequence key={l.scene} from={l.from} durationInFrames={l.frames} layout="none">
       <Audio src={files + l.file} playbackRate={l.rate} volume={1} />

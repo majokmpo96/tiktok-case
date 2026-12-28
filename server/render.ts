@@ -18,13 +18,15 @@ function memoryMb() {
   return os.totalmem() / 2 ** 20;
 }
 /**
- * Each render tab decodes the video clips at full size, so small servers (Railway's trial has 1 GB) get one tab and a
- * small frame cache. RENDER_CONCURRENCY and VIDEO_CACHE_MB still override.
+ * Measured with one tab, a render peaks near 2.6 GB for the whole server (browser, video reader, encoder, server); each
+ * extra tab adds about 200 MB and saves about a third of the time. So: one tab below 4 GB, two from 4 GB, three from
+ * 8 GB. RENDER_CONCURRENCY and VIDEO_CACHE_MB still override.
  */
 const MEM = memoryMb();
-const SIZE = MEM <= 1600 ? { tabs: 1, cache: 96 } : MEM <= 3200 ? { tabs: 2, cache: 192 } : { tabs: "100%" as const, cache: 512 };
+const SIZE = MEM < 4000 ? { tabs: 1, cache: 128 } : MEM < 8000 ? { tabs: 2, cache: 192 } : { tabs: 3, cache: 384 };
 const TABS: number | "100%" = process.env.RENDER_CONCURRENCY ? Number(process.env.RENDER_CONCURRENCY) : SIZE.tabs;
 const CACHE = Number(process.env.VIDEO_CACHE_MB ?? SIZE.cache) * 1024 * 1024;
+console.log(`Render: ${Math.round(MEM)} MB of memory and ${os.cpus().length} CPUs, so ${TABS} tab(s) and a ${CACHE / 2 ** 20} MB frame cache`);
 const findPreinstalledBrowser = () => {
   const opt = "/opt/pw-browsers/chromium_headless_shell";
   if (existsSync(opt)) return opt;

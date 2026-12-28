@@ -154,11 +154,15 @@ async function take(n: number, lines: Line[], plan: Plan, image: Buffer | null, 
     // The first part of a take with an effect is the pause or the phone being set down: no line starts before it.
     const parts = toLines(speechParts(stderr, length).filter(([, b]) => b > lead + 0.2), lines.length);
     if (!parts) continue;
+    // Her voice is evened out over the whole take at once (short lines can't be measured alone), with a compressor so
+    // every line sits clearly in front of the music; the lines are cut from that.
+    const voice = `audio/voice-creator-${hash("take-v2", file)}.wav`;
+    await once(voice, (tmp) => run("ffmpeg", ["-y", "-loglevel", "error", "-i", abs(file), "-vn",
+      "-af", "highpass=f=80,acompressor=threshold=-26dB:ratio=3.5:attack=4:release=90:makeup=5,loudnorm=I=-14:TP=-1.2:LRA=7", "-ar", "48000", "-ac", "1", "-f", "wav", tmp]));
     const cuts = await Promise.all(lines.map(async (l, i) => {
       const [a, b] = parts[i], start = Math.max(0, a - 0.06), end = Math.min(length, b + 0.12);
-      const out = `audio/voice-creator-${hash("t1", file, String(i), l.text)}.wav`;
-      await once(out, (tmp) => run("ffmpeg", ["-y", "-loglevel", "error", "-ss", start.toFixed(3), "-to", end.toFixed(3), "-i", abs(file), "-vn",
-        "-af", "loudnorm=I=-15:TP=-1.5", "-ar", "48000", "-ac", "1", "-f", "wav", tmp]));
+      const out = `audio/voice-creator-${hash("t2", file, String(i), l.text)}.wav`;
+      await once(out, (tmp) => run("ffmpeg", ["-y", "-loglevel", "error", "-ss", start.toFixed(3), "-to", end.toFixed(3), "-i", abs(voice), "-f", "wav", tmp]));
       const h = await heard(abs(out), signal);
       return h.clean && saysLine(h.said, l.text) ? { ...l, file: out, seconds: end - start, start, take: file } : null;
     }));

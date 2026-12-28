@@ -15,6 +15,6 @@ RUN node -e "import('@remotion/renderer').then((r) => r.ensureBrowser())"
 COPY --chown=node:node . .
 RUN npm run build && npx tsx server/bundle.ts /app/remotion-bundle
 # Needs at least 4 GB of memory: a render peaked at 2.6 GB in testing, and 2 GB ran out.
-ENV PORT=4300 DATA_DIR=/data REMOTION_BUNDLE=/app/remotion-bundle REQUIRE_PASSWORD=1 RENDER_CONCURRENCY=1 OCR_WORKERS=1 VIDEO_CACHE_MB=128
+ENV PORT=4300 DATA_DIR=/data REMOTION_BUNDLE=/app/remotion-bundle REQUIRE_PASSWORD=1 OCR_WORKERS=1
 EXPOSE 4300
 CMD ["npm", "start"]

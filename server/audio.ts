@@ -86,14 +86,14 @@ const seconds = async (file: string) => Number((await run("ffprobe", ["-v", "err
 
 /** One spoken line, trimmed of silence at both ends, as 48 kHz mono WAV. */
 export async function line(voice: string, text: string, signal: AbortSignal) {
-  const v = VOICE[voice], file = `audio/voice-${voice}-${hash("v3", v.name, v.style, text)}.wav`;
+  const v = VOICE[voice], file = `audio/voice-${voice}-${hash("v4", v.name, v.style, text)}.wav`;
   await once(file, async (tmp) => {
     const { data, mime } = await speak(text, v.name, v.style, signal);
     const src = `${tmp}.in`; await writeFile(src, data);
     // Some models send WAV, others raw 16-bit PCM ("audio/L16;rate=24000").
     const pcm = /l16|pcm/i.test(mime), rate = Number(/rate=(\d+)/i.exec(mime)?.[1] ?? 24000);
     const trim = "silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse";
-    await run("ffmpeg", ["-y", "-loglevel", "error", ...(pcm ? ["-f", "s16le", "-ar", String(rate), "-ac", "1"] : []), "-i", src, "-af", `${trim},loudnorm=I=-15:TP=-1.5`, "-ar", "48000", "-ac", "1", "-f", "wav", tmp]).finally(() => rm(src, { force: true }));
+    await run("ffmpeg", ["-y", "-loglevel", "error", ...(pcm ? ["-f", "s16le", "-ar", String(rate), "-ac", "1"] : []), "-i", src, "-af", `${trim},acompressor=threshold=-26dB:ratio=3:attack=4:release=90:makeup=4,loudnorm=I=-14:TP=-1.2:LRA=7`, "-ar", "48000", "-ac", "1", "-f", "wav", tmp]).finally(() => rm(src, { force: true }));
   });
   return { file, seconds: await seconds(abs(file)) };
 }
