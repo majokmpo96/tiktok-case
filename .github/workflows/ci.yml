@@ -42,6 +42,8 @@ jobs:
       - uses: actions/setup-node@v5
         with: { node-version: 22, cache: npm }
       - run: npm ci
+      # The smoke test makes its stand-in voice and music clips with ffmpeg.
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: docker build -t app .
       - name: Refuses to start without a password
         run: if timeout 30 docker run --rm app; then exit 1; fi
