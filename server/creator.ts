@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { H, W, pauseOf, planSchema, type Cast, type Plan } from "../src/plan";
 import { spoken } from "../src/sound";
 import { scenes } from "../src/timeline";
-import { genai } from "./audio";
+import { evenOut, genai } from "./audio";
 import { abs, once } from "./media";
 import { geminiKey, PhotoFailed } from "./photos";
 import { spendListen, spendVideo } from "./costs";
@@ -222,8 +222,12 @@ async function take(n: number, lines: Line[], plan: Plan, image: Buffer | null, 
     const cuts = await Promise.all(lines.map(async (l, i) => {
       // A little room on both sides: quiet first and last sounds ("…paperwork") fall under the silence threshold.
       const [a, b] = parts[i], start = Math.max(0, a - 0.08, i ? parts[i - 1][1] + 0.03 : 0), end = Math.min(length, b + 0.3, i + 1 < parts.length ? parts[i + 1][0] - 0.05 : length);
-      const out = `audio/voice-creator-${hash("t3", file, String(i), l.text, start.toFixed(3), end.toFixed(3))}.wav`;
-      await once(out, (tmp) => run("ffmpeg", ["-y", "-loglevel", "error", "-ss", start.toFixed(3), "-to", end.toFixed(3), "-i", abs(voice), "-f", "wav", tmp]));
+      const out = `audio/voice-creator-${hash("t4", file, String(i), l.text, start.toFixed(3), end.toFixed(3))}.wav`;
+      await once(out, async (tmp) => {
+        const cut = `${tmp}.cut.wav`;
+        await run("ffmpeg", ["-y", "-loglevel", "error", "-ss", start.toFixed(3), "-to", end.toFixed(3), "-i", abs(voice), "-f", "wav", cut]);
+        await evenOut(cut, tmp).finally(() => rm(cut, { force: true }));
+      });
       const h = await heard(abs(out), signal);
       return h.clean && saysLine(h.said, l.text) ? { ...l, file: out, seconds: end - start, start, take: file } : null;
     }));

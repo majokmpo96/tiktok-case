@@ -77,7 +77,7 @@ async function speak(text: string, voice: string, style: string, signal: AbortSi
       const status = Number(e?.status ?? e?.code ?? 0), msg = String(e?.message ?? e);
       if (e?.name === "AbortError") throw e;
       if (/API key|PERMISSION|UNAUTHENTICATED/i.test(msg)) throw new AudioFailed("The Gemini API key was rejected. Check GEMINI_API_KEY.");
-      last = status === 404 ? `Model ${model} isn't available` : status === 429 ? `Gemini speech quota reached (${msg.split("\n")[0].slice(0, 200)})` : `Gemini speech refused the request (${status || msg.slice(0, 120)})`;
+      last = status === 404 ? `Model ${model} isn't available` : status === 402 ? "Gemini speech stopped: Google says payment is required (402). Check billing and the spending cap for the key's project at aistudio.google.com/spend" : status === 429 ? `Gemini speech quota reached (${msg.split("\n")[0].slice(0, 200)})` : `Gemini speech refused the request (${status || msg.slice(0, 120)})`;
     }
   }
   throw new AudioFailed(`${last}.`);
@@ -86,8 +86,28 @@ async function speak(text: string, voice: string, style: string, signal: AbortSi
 const seconds = async (file: string) => Number((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file])).stdout.trim()) || 0;
 
 /** One spoken line, trimmed of silence at both ends, as 48 kHz mono WAV. */
+/** How loud every spoken line is, measured on its speech alone (pauses left out), in dBFS RMS. */
+export const SPEECH_LEVEL = -19;
+
+/** The level of the speech in a file, pauses left out: the mean of what is louder than room tone. */
+export async function speechLevel(file: string): Promise<number> {
+  const { stderr } = await run("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-af",
+    "silenceremove=start_periods=1:start_threshold=-40dB:stop_periods=-1:stop_threshold=-40dB:stop_duration=0.15,volumedetect", "-f", "null", "-"], { maxBuffer: 1 << 22 });
+  const m = /mean_volume: (-?[\d.]+) dB/.exec(stderr);
+  return m ? Number(m[1]) : SPEECH_LEVEL;
+}
+
+/**
+ * Every voice line, hers or the stand-in's, at the same level: measured line by line and set to SPEECH_LEVEL, with a
+ * limiter so a loud syllable never clips. Normalising a whole take is not enough: its lines still differ.
+ */
+export async function evenOut(src: string, dst: string) {
+  const gain = Math.max(-20, Math.min(24, SPEECH_LEVEL - (await speechLevel(src))));
+  await run("ffmpeg", ["-y", "-loglevel", "error", "-i", src, "-af", `volume=${gain.toFixed(2)}dB,alimiter=limit=0.9:level=false`, "-ar", "48000", "-ac", "1", "-f", "wav", dst]);
+}
+
 export async function line(voice: string, text: string, signal: AbortSignal) {
-  const v = VOICE[voice], file = `audio/voice-${voice}-${hash("v4", v.name, v.style, text)}.wav`;
+  const v = VOICE[voice], file = `audio/voice-${voice}-${hash("v5", v.name, v.style, text)}.wav`;
   await once(file, async (tmp) => {
     const { data, mime, model } = await speak(text, v.name, v.style, signal);
     spendSpeech("Voiceover line", model, text.split(/\s+/).length / 2.7);
@@ -95,7 +115,9 @@ export async function line(voice: string, text: string, signal: AbortSignal) {
     // Some models send WAV, others raw 16-bit PCM ("audio/L16;rate=24000").
     const pcm = /l16|pcm/i.test(mime), rate = Number(/rate=(\d+)/i.exec(mime)?.[1] ?? 24000);
     const trim = "silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse";
-    await run("ffmpeg", ["-y", "-loglevel", "error", ...(pcm ? ["-f", "s16le", "-ar", String(rate), "-ac", "1"] : []), "-i", src, "-af", `${trim},acompressor=threshold=-26dB:ratio=3:attack=4:release=90:makeup=4,loudnorm=I=-14:TP=-1.2:LRA=7`, "-ar", "48000", "-ac", "1", "-f", "wav", tmp]).finally(() => rm(src, { force: true }));
+    const raw = `${tmp}.raw.wav`;
+    await run("ffmpeg", ["-y", "-loglevel", "error", ...(pcm ? ["-f", "s16le", "-ar", String(rate), "-ac", "1"] : []), "-i", src, "-af", `${trim},acompressor=threshold=-26dB:ratio=3:attack=4:release=90:makeup=4`, "-ar", "48000", "-ac", "1", "-f", "wav", raw]).finally(() => rm(src, { force: true }));
+    await evenOut(raw, tmp).finally(() => rm(raw, { force: true }));
   });
   return { file, seconds: await seconds(abs(file)) };
 }
