@@ -29,8 +29,7 @@ const findChrome = () => {
 };
 
 const W = 540, H = 960, FPS = 30;
-const DURATION = 14.4;
-const TOTAL_FRAMES = Math.round(DURATION * FPS);
+const DURATIONS = { home: 15.2, "in-use": 15.2, everyday: 14.4, steps: 14.4 };
 const outDir = path.resolve("public/previews");
 mkdirSync(outDir, { recursive: true });
 
@@ -485,23 +484,23 @@ function povCompositeHTML(clipKey, boxKey, sec, startSec, screenSrc, tapAt, lt, 
 
 // ---------- HOME HERO: CREATIVE STUDIO FOR APPS ("home") ----------
 function renderHome(t) {
-  const segs = [[0, 3.0], [3.0, 5.8], [5.8, 8.8], [8.8, 12.2]];
+  const segs = [[0, 3.9], [3.9, 6.6], [6.6, 9.4], [9.4, 12.9]];
   const flash = (dt) => dt >= 0 && dt < 0.14 ? \`<div class="full" style="background:#FFFFFF;opacity:\${((1-dt/0.14)*0.55).toFixed(2)};z-index:55"></div>\` : "";
   const brandPill = \`
     <div class="abs" style="left:18px;top:30px;display:flex;align-items:center;gap:8px;background:rgba(10,10,14,0.72);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,0.16);color:#fff;padding:5px 12px 5px 6px;border-radius:99px;z-index:45">
       \${studioMarkSVG(26)}
       <span style="font-weight:800;font-size:13px;letter-spacing:-0.01em">Creative Studio</span>
     </div>\`;
-  const hud = t < 12.2 ? \`
+  const hud = t < 12.9 ? \`
     \${progressBar(segs, t, 15, 18, "#25F4EE")}
     \${brandPill}
-    <div class="abs" style="right:18px;top:32px;background:rgba(254,44,85,0.92);color:#fff;font-size:12px;font-weight:800;letter-spacing:0.04em;text-transform:uppercase;padding:6px 11px;border-radius:99px;z-index:45;font-variant-numeric:tabular-nums">0:\${String(Math.floor(Math.min(t, 12.2))).padStart(2,"0")}</div>
+    <div class="abs" style="right:18px;top:32px;background:rgba(254,44,85,0.92);color:#fff;font-size:12px;font-weight:800;letter-spacing:0.04em;text-transform:uppercase;padding:6px 11px;border-radius:99px;z-index:45;font-variant-numeric:tabular-nums">0:\${String(Math.floor(Math.min(t, 12.9))).padStart(2,"0")}</div>
   \` : "";
 
-  if (t < 3.0) {
-    // REAL LIVE-ACTION FOUNDER HOLDING UP HIS APP!
+  if (t < 3.9) {
+    // NATIVE LIP-SYNCED FOUNDER CLIP (0.00-3.90s locked 1:1 with hero-native.wav)
     const pop1 = springPop((t - 0.1) / 0.36);
-    const pop2 = springPop((t - 0.42) / 0.36);
+    const pop2 = springPop((t - 1.75) / 0.36);
     return \`
       <img class="full" src="\${pickClamp(F.studioHero, t, 0)}" style="object-position:50% 30%">
       <div class="abs" style="left:0;right:0;top:0;height:210px;background:linear-gradient(180deg,rgba(0,0,0,0.32),rgba(0,0,0,0))"></div>
@@ -517,9 +516,9 @@ function renderHome(t) {
     \`;
   }
 
-  if (t < 5.8) {
+  if (t < 6.6) {
     // STEP 1: DROP ANY APP'S SCREENSHOTS INTO CREATIVE STUDIO
-    const lt = t - 3.0;
+    const lt = t - 3.9;
     const pHead = springPop(lt / 0.34);
     const card1 = springPop((lt - 0.16) / 0.36);
     const card2 = springPop((lt - 0.36) / 0.36);
@@ -562,14 +561,15 @@ function renderHome(t) {
     \`;
   }
 
-  if (t < 8.8) {
+  if (t < 9.4) {
     // STEP 2: PICK A LIVE FORMAT & AUTO-WRITE THE AD
-    const lt = t - 5.8;
+    const lt = t - 6.6;
     const pHead = springPop(lt / 0.32);
     const activeIdx = lt < 0.85 ? 0 : lt < 1.65 ? 1 : 2;
-    const pct = Math.min(100, Math.round(easeInOut(lt / 2.65) * 100));
+    const pct = Math.min(100, Math.round(easeInOut(lt / 2.55) * 100));
     const cards = [
-      { label: "Creator review", img: pickClamp(F.creatorHook, lt, 0.5), idx: 0 },
+      // Static frame so zero unsynced lip movement appears in the thumbnail card
+      { label: "Creator review", img: F.creatorHook[Math.min(15, F.creatorHook.length - 1)], idx: 0 },
       { label: "Story POV", img: pickClamp(F.storyCloset, lt, 0.4), idx: 1 },
       { label: "How-to 3 steps", img: pick(F.creatorBroll, lt, 1.0), idx: 2 },
     ];
@@ -609,10 +609,10 @@ function renderHome(t) {
     \`;
   }
 
-  if (t < 12.2) {
-    // STEP 3: FINISHED AD + DESIGN AUDIT PASSED!
-    const lt = t - 8.8;
-    const secondShot = lt >= 1.7;
+  if (t < 12.9) {
+    // STEP 3: FINISHED AD + DESIGN AUDIT PASSED! (No talking face inside preview phone)
+    const lt = t - 9.4;
+    const secondShot = lt >= 1.75;
     const popBadge = springPop((lt - 0.15) / 0.36);
     const phScale = 0.94 + easeOut(lt / 0.35) * 0.06;
     return \`
@@ -630,12 +630,15 @@ function renderHome(t) {
       <div class="phone-frame" style="left:110px;top:174px;width:320px;height:692px;transform:scale(\${phScale.toFixed(3)})">
         <div class="phone-inner" style="position:relative">
           \${secondShot
-            ? \`<div style="position:relative;width:100%;height:100%;transform:scale(1.0)">
-                <img src="\${pickClamp(F.creatorHook, lt - 1.7, 0.4)}" style="width:100%;height:100%;object-fit:cover">
-                <div style="position:absolute;top:52px;left:16px;right:16px;text-align:center"><span class="sticker" style="font-size:16px;padding:5px 10px">i tried selling my jacket</span></div>
-                <div style="position:absolute;bottom:24px;left:16px;right:16px;text-align:center"><span class="sticker coral" style="font-size:14px;padding:4px 10px">Generated in seconds</span></div>
+            ? \`<div style="position:relative;width:100%;height:100%;overflow:hidden">
+                <div style="position:absolute;left:-116px;top:-142px;width:540px;height:960px;transform:scale(0.708);transform-origin:center center">
+                  \${povCompositeHTML("povRoom", "room", lt - 1.75, 2.2, UI.sold, -1, lt - 1.75, 1)}
+                </div>
+                <div style="position:absolute;left:0;right:0;top:0;height:96px;background:linear-gradient(180deg,rgba(0,0,0,0.55),rgba(0,0,0,0))"></div>
+                <div style="position:absolute;top:24px;left:12px;right:12px;text-align:center;font-family:Bricolage;font-weight:800;font-size:21px;color:#fff;text-shadow:0 2px 10px rgba(0,0,0,0.8)">Sold for $45 · Zero fee</div>
+                <div style="position:absolute;bottom:24px;left:16px;right:16px;text-align:center"><span class="sticker coral" style="font-size:14px;padding:5px 11px">Generated in seconds</span></div>
               </div>\`
-          : \`<div style="position:relative;width:100%;height:100%;overflow:hidden">
+            : \`<div style="position:relative;width:100%;height:100%;overflow:hidden">
                 <div style="position:absolute;left:-116px;top:-142px;width:540px;height:960px;transform:scale(0.708);transform-origin:center center">
                   \${povCompositeHTML("povCafe", "cafe", lt, 0.3, UI.photo, -1, lt, 1)}
                 </div>
@@ -649,18 +652,18 @@ function renderHome(t) {
     \`;
   }
 
-  return ctaStudioHTML(t - 12.2);
+  return ctaStudioHTML(t - 12.9);
 }
 
 // ---------- TEMPLATE 1: CREATOR REVIEW ("in-use") ----------
 function renderInUse(t) {
-  const segs = [[0, 3.2], [3.2, 6.0], [6.0, 8.6], [8.6, 11.0], [11.0, 13.0]];
-  const stopT = 11.0;
+  const segs = [[0, 4.0], [4.0, 6.3], [6.3, 8.55], [8.55, 10.7], [10.7, 13.85]];
+  const stopT = 10.7;
   const shown = Math.min(t, stopT);
   const done = t >= stopT;
   const swText = \`0:\${String(Math.floor(shown)).padStart(2,"0")}.\${Math.floor((shown%1)*10)}\`;
   const flash = (dt) => dt >= 0 && dt < 0.16 ? \`<div class="full" style="background:#FFFFFF;opacity:\${((1-dt/0.16)*0.6).toFixed(2)};z-index:55"></div>\` : "";
-  const hud = t < 13.0 ? \`
+  const hud = t < 13.85 ? \`
     \${progressBar(segs, t, 15, 18)}
     <div class="abs" style="left:18px;top:32px;background:rgba(12,12,16,0.58);backdrop-filter:blur(10px);color:#fff;font-size:13px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;padding:6px 13px 7px;border-radius:99px;z-index:40">App review</div>
     <div class="abs" style="right:18px;top:30px;display:flex;align-items:center;gap:6px;background:\${done?"#E8472B":"rgba(12,12,16,0.58)"};backdrop-filter:blur(10px);color:#fff;font-size:17px;font-weight:800;padding:5px 13px 6px;border-radius:99px;font-variant-numeric:tabular-nums;z-index:40;transform:scale(\${done ? springPop((t-stopT)/0.3) : 1})">
@@ -668,10 +671,10 @@ function renderInUse(t) {
     </div>
   \` : "";
 
-  if (t < 3.2) {
-    // REAL LIVE-ACTION AI CREATOR VIDEO!
-    const pop1 = springPop((t - 0.12) / 0.36);
-    const pop2 = springPop((t - 0.45) / 0.36);
+  if (t < 4.0) {
+    // NATIVE LIP-SYNCED CREATOR HOOK (0.00-4.00s locked 1:1 with hook-native.wav)
+    const pop1 = springPop((t - 0.16) / 0.36);
+    const pop2 = springPop((t - 1.55) / 0.36);
     return \`
       <img class="full" src="\${pickClamp(F.creatorHook, t, 0)}" style="object-position:50% 35%">
       <div class="abs" style="left:0;right:0;top:0;height:190px;background:linear-gradient(180deg,rgba(0,0,0,0.28),rgba(0,0,0,0))"></div>
@@ -688,21 +691,21 @@ function renderInUse(t) {
     \`;
   }
 
-  if (t < 11.0) {
-    // REAL LIVE-ACTION B-ROLL + IPHONE UI DEMO + LIVE CREATOR VIDEO PiP!
-    const idx = t < 6.0 ? 0 : t < 8.6 ? 1 : 2;
-    const lt = idx === 0 ? t - 3.2 : idx === 1 ? t - 6.0 : t - 8.6;
+  if (t < 10.7) {
+    // REAL LIVE-ACTION B-ROLL + IPHONE UI DEMO + STATIC CREATOR AVATAR PiP (zero unsynced lips!)
+    const idx = t < 6.3 ? 0 : t < 8.55 ? 1 : 2;
+    const lt = idx === 0 ? t - 4.0 : idx === 1 ? t - 6.3 : t - 8.55;
     const cap = idx === 0 ? "two quick pics" : idx === 1 ? "set it at $45 · zero fee" : "and… publish";
     const src = idx === 0 ? UI.photo : idx === 1 ? UI.price : pubSrc(lt);
     const prevSrc = idx === 1 ? UI.photo : idx === 2 ? UI.price : null;
     const slide = idx > 0 ? (1 - easeOut(lt / 0.28)) : 0;
-    const tapAt = idx === 0 ? 1.45 : idx === 1 ? 1.35 : 0.72;
+    const tapAt = idx === 0 ? 1.25 : idx === 1 ? 1.2 : 0.72;
     const zoom = lt > tapAt - 0.1 && lt < tapAt + 0.55 ? 1 + 0.07 * Math.sin(clamp((lt - tapAt + 0.1) / 0.65) * Math.PI) : 1;
     const phW = 310, phH = 671, phX = (W - phW) / 2, phY = 178 + (1 - easeOut(lt / 0.28)) * (idx === 0 ? 70 : 0);
     const capPop = springPop(lt / 0.3);
-    const pipImg = t > 9.4 ? pick(F.creatorVerdict, t - 9.4, 0) : pick(F.creatorHook, t - 3.2, 0.5);
+    const pipImg = t > 9.3 ? F.creatorVerdict[Math.min(72, F.creatorVerdict.length - 1)] : F.creatorHook[Math.min(15, F.creatorHook.length - 1)];
     return \`
-      <img class="full" src="\${pickClamp(F.creatorBroll, t - 3.2, 0)}">
+      <img class="full" src="\${pickClamp(F.creatorBroll, t - 4.0, 0)}">
       <div class="full" style="background:rgba(10,10,14,0.34)"></div>
       <div class="phone-frame" style="left:\${phX}px;top:\${phY}px;width:\${phW}px;height:\${phH}px;transform:scale(\${zoom.toFixed(4)});transform-origin:50% 80%">
         <div class="phone-inner">
@@ -721,17 +724,17 @@ function renderInUse(t) {
     \`;
   }
 
-  if (t < 13.0) {
-    // REAL LIVE-ACTION VERDICT VIDEO!
-    const lt = t - 11.0;
-    const pop1 = springPop(lt / 0.34);
-    const pop2 = springPop((lt - 0.22) / 0.34);
+  if (t < 13.85) {
+    // NATIVE LIP-SYNCED VERDICT CLIP (10.70-13.85s locked 1:1 with verdict-native.wav from 0.80s..3.95s)
+    const lt = t - 10.7;
+    const pop1 = springPop((lt - 0.55) / 0.34);
+    const pop2 = springPop((lt - 2.1) / 0.34);
     const cardP = springPop((lt - 0.1) / 0.42);
     return \`
-      <img class="full" src="\${pickClamp(F.creatorVerdict, lt, 0.85)}" style="object-position:50% 30%">
+      <img class="full" src="\${pickClamp(F.creatorVerdict, lt, 0.80)}" style="object-position:50% 30%">
       <div class="abs" style="left:0;right:0;top:0;height:210px;background:linear-gradient(180deg,rgba(0,0,0,0.28),rgba(0,0,0,0))"></div>
       <div class="abs" style="left:0;right:0;bottom:0;height:280px;background:linear-gradient(0deg,rgba(0,0,0,0.44),rgba(0,0,0,0))"></div>
-      \${confettiHTML(lt, 650, ["#E8472B", "#FFFFFF", "#FFC93C", "#25F4EE"], 425)}
+      \${confettiHTML(lt - 0.45, 650, ["#E8472B", "#FFFFFF", "#FFC93C", "#25F4EE"], 425)}
       \${hud}
       <div class="abs" style="left:24px;right:24px;top:78px;display:flex;flex-direction:column;align-items:center;gap:8px;z-index:35">
         <div class="sticker coral" style="font-size:32px;transform:scale(\${pop1.toFixed(3)}) rotate(-1.5deg)">ok it sold for $45</div>
@@ -748,7 +751,7 @@ function renderInUse(t) {
     \`;
   }
 
-  return ctaReloopHTML(t - 13.0);
+  return ctaReloopHTML(t - 13.85);
 }
 
 // ---------- TEMPLATE 2: PROBLEM TO SOLUTION STORY ("everyday") ----------
@@ -912,7 +915,8 @@ window.renderFrame = async (id, t) => {
     const tmp = path.join(workRoot, `out-${id}`);
     mkdirSync(tmp, { recursive: true });
     const t0 = Date.now();
-    for (let f = 0; f < TOTAL_FRAMES; f++) {
+    const totalFrames = Math.round(DURATIONS[id] * FPS);
+    for (let f = 0; f < totalFrames; f++) {
       await page.evaluate(async ([vid, time]) => { await window.renderFrame(vid, time); }, [id, f / FPS]);
       await page.screenshot({ path: path.join(tmp, `${String(f).padStart(4, "0")}.jpg`), type: "jpeg", quality: 91 });
     }

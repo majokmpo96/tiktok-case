@@ -1,5 +1,5 @@
 /** The landing page: what the tool does, the three formats, how it works and recent videos. */
-import React from "react";
+import React, { useRef, useState } from "react";
 import type { Home as HomeData } from "../state";
 import { TEMPLATES, template } from "../templates";
 import { go, secs, when } from "./api";
@@ -18,6 +18,14 @@ const PROMISES = [
 
 export function Home({ home }: { home: HomeData | null }) {
   const recent = home?.projects.slice(0, 4) ?? [];
+  const heroVideo = useRef<HTMLVideoElement>(null);
+  const [muted, setMuted] = useState(true);
+  const toggleSound = () => {
+    const next = !muted;
+    setMuted(next);
+    const v = heroVideo.current;
+    if (v) { v.muted = next; if (!next) v.play().catch(() => {}); }
+  };
   return (
     <div className="home">
       <section className="hero">
@@ -30,7 +38,17 @@ export function Home({ home }: { home: HomeData | null }) {
           </div>
           <p className="note">15 to 20 seconds · 1080 × 1920 · ready for vertical feeds</p>
         </div>
-        <div className="hero-phone"><video src="/previews/home.mp4" poster="/previews/home.jpg" autoPlay muted loop playsInline preload="auto" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} /></div>
+        <div className="hero-phone">
+          <video ref={heroVideo} src="/previews/home.mp4" poster="/previews/home.jpg" autoPlay muted={muted} loop playsInline preload="auto" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+          <button type="button" className="sound-toggle" onClick={toggleSound} aria-label={muted ? "Unmute video" : "Mute video"}>
+            {muted ? (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>
+            ) : (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            )}
+            <span>{muted ? "Sound on" : "Sound off"}</span>
+          </button>
+        </div>
       </section>
 
       <section className="band">

@@ -86,6 +86,67 @@ export async function generateOmniVideo(opts: {
   throw new PhotoFailed(`No video output returned (status: ${interaction.status ?? "unknown"})`);
 }
 
+/** Generate natural single-speaker voiceover WAV via gemini-3.8-flash-tts (24kHz mono 16-bit WAV). */
+export async function generateSpeech(opts: {
+  text: string;
+  voice: "Puck" | "Kore" | "Zephyr" | "Fenrir" | "Charon" | "Aoede";
+  style: string;
+  language?: string;
+}): Promise<Buffer> {
+  const ai = getMediaBetaAi();
+  const interaction = await ai.interactions.create(
+    {
+      model: "gemini-3.8-flash-tts",
+      input: [
+        {
+          type: "text",
+          text: opts.text,
+          annotations: [
+            {
+              type: "speech_metadata",
+              style: opts.style,
+            },
+          ],
+        },
+      ],
+      response_format: { type: "audio" },
+      generation_config: {
+        speech_config: [
+          {
+            language: opts.language ?? "en-US",
+            voice: opts.voice,
+          },
+        ],
+      },
+      store: false,
+    } as any,
+    { timeout: 120_000 },
+  );
+  const audio = interaction.output_audio;
+  if (!audio?.data) throw new PhotoFailed(`No TTS audio returned (status: ${interaction.status ?? "unknown"})`);
+  return Buffer.from(audio.data, "base64");
+}
+
+/** Generate instrumental background music via lyria-4 (MP3 or WAV). */
+export async function generateMusic(opts: {
+  prompt: string;
+  mimeType?: "audio/mp3" | "audio/wav";
+}): Promise<{ data: Buffer; mimeType: string }> {
+  const ai = getMediaBetaAi();
+  const interaction = await ai.interactions.create(
+    {
+      model: "lyria-4",
+      input: opts.prompt,
+      ...(opts.mimeType ? { response_format: { type: "audio", mime_type: opts.mimeType } } : {}),
+      store: false,
+    } as any,
+    { timeout: 300_000 },
+  );
+  const audio = interaction.output_audio;
+  if (!audio?.data) throw new PhotoFailed(`No music audio returned (status: ${interaction.status ?? "unknown"})`);
+  return { data: Buffer.from(audio.data, "base64"), mimeType: audio.mime_type || opts.mimeType || "audio/mp3" };
+}
+
 const SKIN_WORDS: Record<Skin, string> = { light: "light", medium: "medium", tan: "tan, olive", deep: "deep brown" };
 export const SETTINGS = [
   "on a city bus by the window, soft morning light",
