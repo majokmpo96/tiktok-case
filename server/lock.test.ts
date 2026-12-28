@@ -283,3 +283,22 @@ test("her voice plays whole from her takes, and the screens change where she say
   assert.ok(voicePieces(edited).length < pieces.length);
   assert.ok(ttsWanted(edited).some((l) => l.text === "prices up front"));
 });
+
+test("every voice line fits its scene: the scene grows instead of the next line cutting it", async () => {
+  const { roomForLines } = await import("./audio");
+  const { placeLines } = await import("../src/video/Sound");
+  const { FPS } = await import("../src/plan");
+  // The lengths from a story in production: a 3.5 s hook line in a 2.1 s scene was cut by the next line.
+  const story = compile(good(), { ...base, template: "everyday" }, c);
+  assert.equal(story.cast?.place, "her bright bedroom with a clothes rail", "the story keeps the place the agent described");
+  const lens = [3.52, 2.01, 1.6, 1.77, 1.55, 2.1];
+  const p0: Plan = { ...story, hook: { ...story.hook, duration: 2.1 }, steps: story.steps.map((s) => ({ ...s, duration: 2.5 })), reward: { ...story.reward, duration: 2.4 }, cta: { ...story.cta, duration: 2.2 },
+    audio: { ...story.audio, voice: "warm", lines: ["hook", ...story.steps.map((s) => s.caption), story.reward.text, story.cta.text].slice(0, lens.length).map((text, scene) => ({ scene, text: scene === 0 ? story.hook.text : text, file: `audio/voice-warm-${scene}.wav`, seconds: lens[scene] })) } };
+  const p = roomForLines(p0);
+  assert.ok(p.hook.duration >= 3.9, `hook ${p.hook.duration}`);
+  const total = p.hook.duration + p.steps.reduce((n, s) => n + s.duration, 0) + p.reward.duration + p.cta.duration;
+  assert.ok(total <= 20.05, `total ${total}`);
+  assert.ok(placeLines(p).length >= 5, `lines placed: ${placeLines(p).length}`);
+  for (const l of placeLines(p)) assert.ok(Math.ceil((l.seconds / l.rate) * FPS) <= l.frames, `line ${l.scene} plays whole`);
+  assert.equal(roomForLines(p).hook.duration, p.hook.duration, "already fitting: unchanged");
+});

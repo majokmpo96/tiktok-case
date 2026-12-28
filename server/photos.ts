@@ -159,6 +159,10 @@ export const SETTINGS = [
   "in bed at night, cozy, light from a bedside lamp",
 ];
 
+/** Where the story's photos are taken: the place the agent described for this app, in changing light; generic places only without one. */
+const LIGHTS = ["soft daylight", "bright working light", "warm late-afternoon light", "cool morning light", "light from a nearby window", "evening light"];
+export const settingsFor = (plan: Plan) => (plan.cast ? LIGHTS.map((l) => `in ${plan.cast!.place}, ${l}`) : SETTINGS);
+
 export function prompt(skin: Skin, setting: string, caption: string) {
   return [
     `Photorealistic vertical smartphone photo, shot from the person's point of view: a person's hands with ${SKIN_WORDS[skin]} skin hold a modern smartphone upright in front of them, ${setting}.`,
@@ -329,9 +333,10 @@ export function storyPrompt(scene: string) {
 }
 
 /** Two beats for the story's opening, from the hook. The sample app passes its own. */
+const world = (plan: Plan) => (plan.cast ? ` The place: ${plan.cast.place}. The person: ${plan.cast.person}.` : "");
 export const storyScenes = (plan: Plan) => [
-  `the everyday problem behind this line, shown as a real moment: "${plan.hook.text}". Context: ${plan.brief.slice(0, 300) || plan.brand.name}`,
-  `the same moment a second later, from a different angle, the problem is obvious and a little frustrating: "${plan.hook.text}"`,
+  `the everyday problem behind this line, shown as a real moment: "${plan.hook.text}". Context: ${plan.brief.slice(0, 300) || plan.brand.name}.${world(plan)}`,
+  `the same moment a second later, from a different angle, the problem is obvious and a little frustrating: "${plan.hook.text}".${world(plan)}`,
 ];
 
 async function makeStory(scene: string, signal: AbortSignal): Promise<{ file: string }> {
@@ -400,7 +405,7 @@ export async function photosFor(plan: Plan, onDone: (n: number, of: number) => v
   try {
     const [story, photos] = await Promise.all([
       Promise.all(scenes.map((scene) => makeStory(scene, ctrl.signal).then(tick))),
-      Promise.all(jobs.map((caption, i) => makePhoto(plan.skin, SETTINGS[i % SETTINGS.length], caption, ctrl.signal).then(tick))),
+      Promise.all(jobs.map((caption, i) => { const s = settingsFor(plan); return makePhoto(plan.skin, s[i % s.length], caption, ctrl.signal).then(tick); })),
     ]);
     return { photos, story };
   } catch (e) {

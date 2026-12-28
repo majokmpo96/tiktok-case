@@ -340,14 +340,20 @@ async function withPhotos(plan: Plan, job: Job): Promise<Plan> {
   if (plan.template !== "everyday" || plan.hands !== "photo") return plan;
   if (!geminiKey()) { job.log.push({ kind: "info", text: "No Gemini key on the server, so the hands are illustrated." }); return { ...plan, hands: "illustrated", photos: [], story: [] }; }
   job.log.push({ kind: "info", text: `Filming 2 scenes with Veo and making ${plan.steps.length + 1} photos with Gemini…` });
-  try {
-    const { photos, story } = await photosFor(plan, (n, of) => job.log.push({ kind: "info", text: `Photo ${n} of ${of} ready` }));
-    return planSchema.parse({ ...plan, photos, story });
-  } catch (e) {
-    if (!(e instanceof PhotoFailed)) console.error(e);
-    job.log.push({ kind: "info", text: `Realistic hands skipped: ${e instanceof PhotoFailed ? e.message : "the photos failed."}` });
-    return { ...plan, hands: "illustrated", photos: [], story: [] };
+  // Realistic hands were asked for: they are never swapped for illustrated ones. Photos already made are kept on disk,
+  // so the second try only makes the ones that failed.
+  let why = "";
+  for (const attempt of [1, 2]) {
+    try {
+      const { photos, story } = await photosFor(plan, (n, of) => job.log.push({ kind: "info", text: `Photo ${n} of ${of} ready` }));
+      return planSchema.parse({ ...plan, photos, story });
+    } catch (e) {
+      if (!(e instanceof PhotoFailed)) console.error(e);
+      why = e instanceof PhotoFailed ? e.message : "the photos failed.";
+      job.log.push({ kind: "info", text: attempt === 1 ? `Photos: ${why} Trying once more…` : `Photos: ${why}` });
+    }
   }
+  throw new PhotoFailed(`The realistic photos couldn't be made: ${why} Try again, or turn off realistic hands in References.`);
 }
 
 /** Creator review: an AI-generated creator says the hook and the verdict. On failure, the review has no creator. */
@@ -425,8 +431,8 @@ app.post("/api/projects/:id/generate", async (q, r) => {
     // Compiled again from the project as it is now, so protected values are the person's latest ones.
     await record(compile(out.draft, p.plan!, catalog), true, out.note);
   } catch (e) {
-    if (!(e instanceof AgentFailed || e instanceof Tampered)) console.error(e);
-    job.error = e instanceof AgentFailed || e instanceof Tampered ? e.message
+    if (!(e instanceof AgentFailed || e instanceof Tampered || e instanceof PhotoFailed)) console.error(e);
+    job.error = e instanceof AgentFailed || e instanceof Tampered || e instanceof PhotoFailed ? e.message
       : e instanceof Anthropic.AuthenticationError ? "The API key was rejected. Check ANTHROPIC_API_KEY."
       : e instanceof Anthropic.RateLimitError ? "The API rate limit was reached. Wait a minute and try again."
       : e instanceof Anthropic.APIConnectionError ? "The Claude API couldn't be reached. Check the server's network access."

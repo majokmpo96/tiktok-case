@@ -6,8 +6,8 @@ import { rm, writeFile } from "node:fs/promises";
 import { GoogleGenAI } from "@google/genai";
 import { promisify } from "node:util";
 import { planSchema, type Plan } from "../src/plan";
-import { musicOf, ttsVoiceOf, ttsWanted } from "../src/sound";
-import { totalSeconds } from "../src/plan";
+import { hasTake, musicOf, ttsVoiceOf, ttsWanted } from "../src/sound";
+import { FPS, pauseOf, totalSeconds } from "../src/plan";
 import { abs, once } from "./media";
 import { geminiKey, PhotoFailed, refusal } from "./photos";
 import { spendListen, spendMusic, spendSpeech } from "./costs";
@@ -139,15 +139,23 @@ async function hasVoice(mp3: Buffer, signal: AbortSignal): Promise<boolean> {
   return /\bVOICE\b/.test(a) && !/\bNO VOICE\b/.test(a);
 }
 
-export async function bed(mood: string, template: string, length: number, signal: AbortSignal) {
+/** The feel of each mood without fixed instruments, for when the ad's world chooses them. */
+const FEEL: Record<string, string> = {
+  upbeat: "upbeat and confident, punchy rhythm, around 115 bpm",
+  chill: "relaxed and focused, light groove, around 90 bpm",
+  cinematic: "starts thoughtful, then lifts into a hopeful, driving beat",
+};
+export async function bed(mood: string, template: string, length: number, signal: AbortSignal, world?: { place: string; app: string } | null) {
   const want = Math.ceil(length) + 1;
-  const file = `audio/music-${mood}-${hash("m2", MOOD[mood], template, String(want))}.mp3`;
+  // With the app's world known, the instruments and style come from it (a repair shop doesn't get a piano ballad).
+  const style = world ? `Music whose instruments and style fit the world of this ad: ${world.place}, for the app ${world.app}. Feel: ${FEEL[mood]}` : MOOD[mood];
+  const file = `audio/music-${mood}-${hash("m3", style, template, String(want))}.mp3`;
   await once(file, async (tmp) => {
     // The voiceover goes on top, so the bed must have no voice at all: each take is listened to, and one with any
     // singing, choir, humming or speech is made again.
     let data: Buffer | null = null;
     for (const attempt of [0, 1, 2]) {
-      const prompt = `Instrumental only: no vocals, no choir, no humming, no vocal chops, no lyrics, no spoken words. ${MOOD[mood]}. Background music for a ${want}-second vertical app ad with a voiceover on top: steady energy, no long intro, clean ending.${attempt ? " Strictly instruments only." : ""}`;
+      const prompt = `Instrumental only: no vocals, no choir, no humming, no vocal chops, no lyrics, no spoken words. ${style}. Background music for a ${want}-second vertical app ad with a voiceover on top: steady energy, no long intro, clean ending.${attempt ? " Strictly instruments only." : ""}`;
       const made = await generate(LYRIA, prompt, {}, signal, "Lyria"), take = made.data;
       spendMusic("Music", made.model);
       if (!(await hasVoice(take, signal))) { data = take; break; }
@@ -157,6 +165,30 @@ export async function bed(mood: string, template: string, length: number, signal
     await run("ffmpeg", ["-y", "-loglevel", "error", "-stream_loop", "-1", "-i", src, "-t", String(want), "-af", `afade=t=in:d=0.3,afade=t=out:st=${want - 1.6}:d=1.6,loudnorm=I=-16:TP=-1.5`, "-ar", "48000", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", tmp]).finally(() => rm(src, { force: true }));
   });
   return file;
+}
+
+/**
+ * Every scene with a voice line is made long enough to say it whole before the next scene's line starts: at natural
+ * speed when the video stays within 20 seconds, else a little faster (up to 1.3x, as the player allows). A line is never cut.
+ */
+export function roomForLines(plan: Plan): Plan {
+  // A creator review with her takes is timed to where she speaks (creator.ts); its scenes stay as they are.
+  if (hasTake(plan)) return plan;
+  const LEAD = 5 / FPS, TAIL = 0.3, MAX_TOTAL = 20;
+  const limits = [[2, 6], ...plan.steps.map(() => [2.4, 6]), [2, 5], [2, 5]] as const;
+  const now = [plan.hook.duration, ...plan.steps.map((s) => s.duration), plan.reward.duration, plan.cta.duration];
+  let out = now;
+  for (const rate of [1, 1.15, 1.3]) {
+    out = now.map((d, k) => {
+      const l = plan.audio.lines.find((x) => x.scene === k);
+      if (!l) return d;
+      const need = Math.ceil((LEAD + (k === 0 ? pauseOf(plan) / FPS : 0) + l.seconds / rate + TAIL) * 10) / 10;
+      return Math.min(limits[k][1], Math.max(d, need));
+    });
+    if (out.reduce((a, b) => a + b, 0) <= MAX_TOTAL + 0.05) break;
+  }
+  const [hook, ...rest] = out, cta = rest.pop()!, reward = rest.pop()!;
+  return { ...plan, hook: { ...plan.hook, duration: hook }, steps: plan.steps.map((s, i) => ({ ...s, duration: rest[i] })), reward: { ...plan.reward, duration: reward }, cta: { ...plan.cta, duration: cta } };
 }
 
 /** The plan with its music and voiceover made for its current copy and choices. Throws AudioFailed. */
@@ -169,7 +201,7 @@ export async function audioFor(plan: Plan, onStep: (text: string) => void = () =
     // that fails is tried once more.
     const speak = (l: (typeof lines)[number]) => line(voice!, l.text, ctrl.signal).then((x) => ({ ...l, ...x }));
     const [music, ...said] = await Promise.allSettled([
-      mood ? bed(mood, plan.template, totalSeconds(plan), ctrl.signal) : Promise.resolve(null),
+      mood ? bed(mood, plan.template, totalSeconds(plan), ctrl.signal, plan.cast && { place: plan.cast.place, app: plan.brand.name }) : Promise.resolve(null),
       ...lines.map((l) => speak(l).catch((e) => { if ((e as Error).name === "AbortError") throw e; return speak(l); })),
     ]);
     const why = (r: PromiseRejectedResult) => (r.reason instanceof PhotoFailed ? r.reason.message : (r.reason as Error)?.name === "AbortError" ? "it took too long" : "it couldn't be made");
@@ -180,7 +212,7 @@ export async function audioFor(plan: Plan, onStep: (text: string) => void = () =
     if (made.length) onStep(`Voiceover ready${missing.length ? ` for ${made.length} of ${lines.length} lines` : ""}`);
     if (missing.length) onStep(`No voice on ${missing.map((m) => `“${m.text}”`).join(", ")}: ${missing[0].why}`);
     if (!made.length && lines.length && music.status === "rejected") throw new AudioFailed(why(music));
-    return planSchema.parse({ ...plan, audio: { ...plan.audio, bed: music.status === "fulfilled" ? music.value : null, lines: made } });
+    return planSchema.parse(roomForLines({ ...plan, audio: { ...plan.audio, bed: music.status === "fulfilled" ? music.value : null, lines: made } }));
   } catch (e) {
     ctrl.abort();
     if (e instanceof PhotoFailed) throw e instanceof AudioFailed ? e : new AudioFailed(e.message);
