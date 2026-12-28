@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
-import { H, W, planSchema, type Plan } from "../src/plan";
+import { H, W, pauseOf, planSchema, type Plan } from "../src/plan";
 import { speakable } from "../src/sound";
 import { scenes } from "../src/timeline";
 import { genai } from "./audio";
@@ -105,7 +105,11 @@ export async function creatorFor(plan: Plan, onStep: (text: string) => void = ()
   try {
     const all = scenes(plan), secs = (type: string) => all.filter((s) => s.type === type).reduce((n, s) => n + s.frames, 0) / 30;
     const hookLine = speakable(plan.hook.text), verdictLine = speakable(plan.reward.text);
-    const hook = await speaking("hook", hookLine, "looks straight into the camera with curious energy, like starting a story for her followers,", secs("hook"), null, ctrl.signal);
+    // Millennial pause: she holds a silent, slightly awkward beat to camera before she speaks, as the trend does.
+    const opening = pauseOf(plan)
+      ? "first looks silently into the camera for about one second with a slightly awkward, knowing smile, saying nothing, then starts with curious energy, like starting a story for her followers,"
+      : "looks straight into the camera with curious energy, like starting a story for her followers,";
+    const hook = await speaking("hook", hookLine, opening, secs("hook"), null, ctrl.signal);
     onStep("Creator hook filmed");
     const face = `photos/creator-face-${hash(hook.file)}.jpg`;
     await once(face, (tmp) => run("ffmpeg", ["-y", "-loglevel", "error", "-ss", "0.8", "-i", abs(hook.file), "-frames:v", "1", "-q:v", "3", tmp]));

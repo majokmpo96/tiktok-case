@@ -2,7 +2,7 @@
 // read with its old words. The music drops under the voice and fades in and out.
 import React from "react";
 import { Audio, Sequence, interpolate } from "remotion";
-import { FPS, type Plan } from "../plan";
+import { FPS, pauseOf, type Plan } from "../plan";
 import { madeFor, musicOf, nativeScenes, spoken, voiceOf } from "../sound";
 import { scenes, totalFrames } from "../timeline";
 
@@ -13,9 +13,10 @@ export function Soundtrack({ plan, files }: { plan: Plan; files: string }) {
   const now = new Map(spoken(plan).map((l) => [l.scene, l.text]));
   const said = voice ? plan.audio.lines.filter((l) => now.get(l.scene) === l.text && madeFor(l.file) === voice && all[l.scene]) : [];
   const lines = said.map((l) => {
-    const s = all[l.scene], room = Math.max(0.5, (s.frames - LEAD - 4) / FPS);
+    // The Millennial pause keeps the hook silent for its first second.
+    const s = all[l.scene], lead = LEAD + (s.type === "hook" ? pauseOf(plan) : 0), room = Math.max(0.5, (s.frames - lead - 4) / FPS);
     const rate = Math.min(1.3, Math.max(1, l.seconds / room)); // a long line is read a little faster, never cut mid-word if it fits
-    return { ...l, from: s.from + LEAD, frames: s.frames - LEAD, rate, end: s.from + LEAD + Math.ceil((l.seconds / rate) * FPS) };
+    return { ...l, from: s.from + lead, frames: s.frames - lead, rate, end: s.from + lead + Math.ceil((l.seconds / rate) * FPS) };
   });
   // The creator's own voice counts as speech too, so the music drops under it.
   const talk = [...lines, ...nativeScenes(plan).map((i) => ({ from: all[i].from, end: all[i].from + all[i].frames }))];

@@ -43,6 +43,14 @@ export const creatorSchema = z.strictObject({
 export type Creator = z.infer<typeof creatorSchema>;
 export const NO_CREATOR: Creator = { hook: null, verdict: null, broll: null, face: null, hookSays: "", verdictSays: "" };
 
+/** Creator review only: a trend effect on the creator's shots. The app screens never take part. */
+export const EFFECTS = ["none", "millennial-pause", "genz-shake"] as const;
+export type Effect = (typeof EFFECTS)[number];
+export const EFFECT_NAMES: Record<Effect, string> = { none: "None", "millennial-pause": "Millennial pause", "genz-shake": "Gen Z shake" };
+/** Frames of silence the Millennial pause holds before the hook is said. */
+export const PAUSE_FRAMES = 30;
+export const pauseOf = (plan: { template: string; effect?: Effect }) => (plan.template === "in-use" && plan.effect === "millennial-pause" ? PAUSE_FRAMES : 0);
+
 export const planSchema = z.strictObject({
   /** Chosen by the person. The model can't change it. */
   template: z.enum(TEMPLATE_IDS).default("steps"),
@@ -61,7 +69,7 @@ export const planSchema = z.strictObject({
   /** Everyday template: clips or photos of the problem (no phone, no faces) that open the story, made on the server. */
   story: z.array(z.strictObject({ file: z.string().regex(/^photos\/[\w-]+\.(jpg|mp4)$/) })).max(2).default([]),
   brand: z.strictObject({ name: z.string().max(30), primary: hex, ink: hex, stage: hex }),
-  hook: z.strictObject({ text: z.string().max(80), duration: z.number().min(2).max(5) }),
+  hook: z.strictObject({ text: z.string().max(80), duration: z.number().min(2).max(6) }),
   steps: z
     .array(
       z.strictObject({
@@ -95,6 +103,7 @@ export const planSchema = z.strictObject({
   seconds: z.number().int().min(15).max(20).default(18),
   audio: audioSchema.default(NO_AUDIO),
   creator: creatorSchema.default(NO_CREATOR),
+  effect: z.enum(EFFECTS).default("none"),
 });
 export type Plan = z.infer<typeof planSchema>;
 export type Step = Plan["steps"][number];

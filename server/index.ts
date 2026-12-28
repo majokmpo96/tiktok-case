@@ -9,7 +9,7 @@ import multer from "multer";
 import sharp from "sharp";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import { MUSIC_MOODS, NO_AUDIO, NO_CREATOR, TEMPLATE_IDS, VOICES, planSchema, totalSeconds, type Asset, type Plan, type TemplateId } from "../src/plan";
+import { EFFECTS, MUSIC_MOODS, NO_AUDIO, NO_CREATOR, TEMPLATE_IDS, VOICES, planSchema, totalSeconds, type Asset, type Plan, type TemplateId } from "../src/plan";
 import { audioReady } from "../src/sound";
 import { AudioFailed, audioFor } from "./audio";
 import { CreatorFailed, creatorFor } from "./creator";
@@ -119,7 +119,7 @@ const blank = (name: string, template: TemplateId, accent?: string | null): Plan
   brand: { name: name.slice(0, 30), primary: accent ?? "#E8472B", ink: "#161616", stage: "#EDEDED" },
   hook: { text: "Your hook goes here", duration: 3 },
   steps: [], reward: { text: "Done!", subtext: "", effect: "confetti", assetId: null, duration: 3 },
-  cta: { text: "Try it today", button: "Download", color: accent ?? "#E8472B", duration: 3 }, brief: "", seconds: 18, audio: { ...NO_AUDIO }, creator: { ...NO_CREATOR },
+  cta: { text: "Try it today", button: "Download", color: accent ?? "#E8472B", duration: 3 }, brief: "", seconds: 18, audio: { ...NO_AUDIO }, creator: { ...NO_CREATOR }, effect: "none",
 });
 /** Brand colours come only from the person's files: the palette read from screens and guidelines. */
 async function applyPalette(p: Project) {
@@ -134,7 +134,7 @@ const checkPlan = (p: Project, body: unknown): Plan => {
   // The person picks the music and voice; the files are only ever the ones the server made.
   const audio = { ...parsed.audio, bed: p.plan?.audio.bed ?? null, lines: p.plan?.audio.lines ?? [] };
   const creator = p.plan?.creator ?? { ...NO_CREATOR };
-  const plan = { ...parsed, audio, creator, brief: p.brief ?? p.plan?.brief ?? "", seconds: p.seconds ?? p.plan?.seconds ?? 18 };
+  const plan = { ...parsed, audio, creator, brief: p.brief ?? p.plan?.brief ?? "", seconds: p.seconds ?? p.plan?.seconds ?? 18, effect: p.effect ?? p.plan?.effect ?? "none" };
   if (plan.template !== p.template) throw new BadInput("Change the template from the template picker.");
   if (p.palette?.length) for (const c of [plan.brand.primary, plan.brand.ink, plan.brand.stage, plan.cta.color]) if (!p.palette.includes(c.toUpperCase())) throw new BadInput("Pick colours from your screens and brand guidelines.");
   for (const id of [...plan.steps.map((s) => s.assetId), plan.reward.assetId]) if (id && !p.assets[id]) throw new BadInput("A step uses a screen that no longer exists.");
@@ -200,11 +200,12 @@ app.get("/api/projects/:id", (q, r) => { r.json(view(find(q.params.id))); });
 
 app.patch("/api/projects/:id", async (q, r) => {
   const p = find(q.params.id);
-  const body = z.strictObject({ name: z.string().trim().min(1).max(60).optional(), template: z.enum(TEMPLATE_IDS).optional(), brief: z.string().max(2000).optional(), seconds: z.number().int().min(15).max(20).optional() }).parse(q.body);
+  const body = z.strictObject({ name: z.string().trim().min(1).max(60).optional(), template: z.enum(TEMPLATE_IDS).optional(), brief: z.string().max(2000).optional(), seconds: z.number().int().min(15).max(20).optional(), effect: z.enum(EFFECTS).optional() }).parse(q.body);
   if (busy(p)) throw new BadInput("Wait for the current job to finish.");
   if (body.name) p.name = body.name;
   if (body.brief !== undefined) { p.brief = body.brief.trim(); if (p.plan) p.plan = { ...p.plan, brief: p.brief }; }
   if (body.seconds !== undefined) { p.seconds = body.seconds; if (p.plan) p.plan = { ...p.plan, seconds: body.seconds }; }
+  if (body.effect !== undefined) { p.effect = body.effect; if (p.plan) p.plan = { ...p.plan, effect: body.effect }; }
   if (body.template) { p.template = body.template; if (p.plan) p.plan = { ...p.plan, template: body.template }; }
   await touch(p); r.json(view(p));
 });
@@ -229,7 +230,7 @@ app.post("/api/projects/:id/assets", upload.array("files", LIMITS.files), async 
   }
   if (added.length) {
     if (p.name === "Untitled video") p.name = added[0].name.replace(/\.[^.]+$/, "").slice(0, 60);
-    p.plan ??= { ...blank("Your app", p.template, added.find((a) => a.accent)?.accent), brief: p.brief ?? "", seconds: p.seconds ?? 18 };
+    p.plan ??= { ...blank("Your app", p.template, added.find((a) => a.accent)?.accent), brief: p.brief ?? "", seconds: p.seconds ?? 18, effect: p.effect ?? "none" };
     for (const a of added) if (p.plan.steps.length < 4 && !p.plan.steps.some((s) => s.assetId === a.id)) p.plan.steps.push(newStep(a, p.plan.steps.length + 1));
   }
   await applyPalette(p);

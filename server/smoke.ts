@@ -36,7 +36,7 @@ execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f
 execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=720x1280:r=24:d=6", "-f", "lavfi", "-i", "sine=f=300:d=6", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path.join(tmp, "c.mp4")]);
 const speech = readFileSync(path.join(tmp, "v.pcm")).toString("base64"), music = readFileSync(path.join(tmp, "m.mp3")).toString("base64"), clip = readFileSync(path.join(tmp, "c.mp4")).toString("base64");
 // The video model "says" the line it was asked for; the stand-in transcription hears the last such line.
-let filmed = 0, lastLine = "";
+let filmed = 0, lastLine = "", paused = false;
 let photos = 0, voiced = 0, scored = 0;
 const gemini = http.createServer((q, r) => { let body = ""; q.on("data", (c) => (body += c)).on("end", () => {
   r.setHeader("content-type", "application/json");
@@ -44,6 +44,7 @@ const gemini = http.createServer((q, r) => { let body = ""; q.on("data", (c) => 
   if (/\/interactions/.test(q.url ?? "") && /omni/.test(body)) {
     const req = JSON.parse(body), text = typeof req.input === "string" ? req.input : req.input.find((x: any) => x.type === "text").text;
     assert.match(text, /screen faces away from the camera/, "the creator's phone never shows a made-up screen");
+    if (/looks silently into the camera/.test(text)) paused = true;
     const said = /exactly these words and nothing else: "([^"]*)"/.exec(text); if (said) lastLine = said[1];
     filmed++;
     r.end(JSON.stringify({ id: `c${filmed}`, status: "completed", steps: [{ type: "model_output", content: [{ type: "video", mime_type: "video/mp4", data: clip }] }] }));
@@ -123,11 +124,14 @@ if (process.env.EXPECT_PHOTOS !== "0") {
   calls = 0;
   const { id: rid } = await send("POST", "/api/projects", { template: "in-use", sample: true });
   const R = `/api/projects/${rid}`;
+  await send("PATCH", R, { effect: "millennial-pause" });
   await send("POST", `${R}/generate`, {});
   const g = await wait("the creator review", 300, async () => { const x = await get(R); return x.job?.finishedAt && x; });
   assert.equal(g.job.error, undefined, g.job.error);
   const c = g.plan.creator;
   assert.ok(c.hook && c.verdict && c.broll && c.face, JSON.stringify(g.job.log));
+  assert.equal(g.plan.effect, "millennial-pause"); assert.ok(paused, "the hook was filmed with the silent beat");
+  assert.ok(g.plan.hook.duration >= 3, `the hook has a second more for the pause (${g.plan.hook.duration})`);
   assert.equal(c.hookSays, g.plan.hook.text.replace(/["“”]/g, "")); assert.equal(c.verdictSays, g.plan.reward.text);
   assert.equal(g.plan.audio.lines.length, g.plan.steps.length + 1, "the voiceover skips what the creator says");
   const { id: rv } = await send("POST", `${R}/render`, { purpose: "audit" });
@@ -135,5 +139,11 @@ if (process.env.EXPECT_PHOTOS !== "0") {
   assert.equal(done.stage, "done", done.error); assert.equal(done.report.status, "pass", JSON.stringify(done.report.findings));
   assert.ok(!done.report.checkpoints.some((k: any) => k.label === "Hook"), "the creator hook shows no screen to check");
   console.log("creator review filmed", filmed, "clips, audited", secs());
+  // Gen Z shake moves the creator's footage only: the screens still pass the audit untouched.
+  await send("PATCH", R, { effect: "genz-shake" });
+  const { id: rs } = await send("POST", `${R}/render`, { purpose: "audit" });
+  const shook = await wait("the shaken creator review", 420, async () => { const x = (await get(R)).versions.find((y: any) => y.id === rs); return (x.stage === "done" || x.stage === "error") && x; });
+  assert.equal(shook.stage, "done", shook.error); assert.equal(shook.report.status, "pass", JSON.stringify(shook.report.findings));
+  console.log("Gen Z shake audited", secs());
 }
 api.close(); gemini.close(); process.exit(0);

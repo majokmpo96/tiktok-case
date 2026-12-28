@@ -145,7 +145,7 @@ test("app UI is drawn in one file, and the agent can't reach files, uploads or t
   // The creator clips likewise: server-made files only, never an upload or its URL.
   const creator = readFileSync("src/video/Creator.tsx", "utf8");
   assert.doesNotMatch(creator, /\bassets?\b|\.url\b|master|<(img|video|canvas)\b|filter:|mixBlendMode/);
-  assert.deepEqual([...creator.matchAll(/src=\{([^}]+)\}/g)].map((m) => m[1]), ["files + file", "files + file", "files + file"]);
+  assert.deepEqual([...creator.matchAll(/src=\{([^}]+)\}/g)].map((m) => m[1]), ["src", "files + file", "files + file", "files + file"]);
   const imports = [...readFileSync("server/agent.ts", "utf8").matchAll(/(?:from|import|require)\s*\(?\s*"([^"]+)"/g)].map((m) => m[1]).sort();
   assert.deepEqual(imports, ["../src/plan", "./lock", "@anthropic-ai/sdk"]);
 });

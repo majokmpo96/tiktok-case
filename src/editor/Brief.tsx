@@ -2,17 +2,25 @@
 import React, { useState } from "react";
 import type { ProjectView } from "../state";
 import { template } from "../templates";
+import { EFFECTS, EFFECT_NAMES, type Effect } from "../plan";
 import { api, go, json } from "./api";
 
 export const LENGTHS = [15, 18, 20] as const;
+const EFFECT_HINT: Record<Effect, string> = {
+  none: "Straight to the point",
+  "millennial-pause": "A silent beat to camera before the hook",
+  "genz-shake": "Camera shake and zoom punches on the beats",
+};
 
 export function Brief({ p, setProject, fail }: { p: ProjectView; setProject: (p: ProjectView) => void; fail: (e: unknown) => void }) {
   const [seconds, setSeconds] = useState(p.seconds ?? 18);
   const [brief, setBrief] = useState(p.brief ?? "");
+  const [effect, setEffect] = useState<Effect>(p.effect ?? "none");
+  const review = p.template === "in-use";
   const [saving, setSaving] = useState(false);
   const next = async () => {
     setSaving(true);
-    try { setProject(await api(`/api/projects/${p.id}`, json("PATCH", { seconds, brief }))); go(`/p/${p.id}/references`); }
+    try { setProject(await api(`/api/projects/${p.id}`, json("PATCH", review ? { seconds, brief, effect } : { seconds, brief }))); go(`/p/${p.id}/references`); }
     catch (e) { fail(e); setSaving(false); }
   };
   return (
@@ -27,6 +35,14 @@ export function Brief({ p, setProject, fail }: { p: ProjectView; setProject: (p:
         </div>
       </section>
 
+      {review && <section className="block">
+        <h3>Creator effect <small>Optional</small></h3>
+        <div className="lengths effects" role="radiogroup" aria-label="Creator effect">
+          {EFFECTS.map((e) => <button key={e} role="radio" aria-checked={effect === e} className={`length ${effect === e ? "on" : ""}`} onClick={() => setEffect(e)}><b>{EFFECT_NAMES[e]}</b><span>{EFFECT_HINT[e]}</span></button>)}
+        </div>
+        <p className="note">Applies to the creator's shots only. Your app screens never shake or zoom, so the design audit stays exact.</p>
+      </section>}
+
       <section className="block">
         <h3>Prompt <small>Optional</small></h3>
         <textarea className="prompt" maxLength={2000} rows={6} value={brief} onChange={(e) => setBrief(e.target.value)}
@@ -35,7 +51,7 @@ export function Brief({ p, setProject, fail }: { p: ProjectView; setProject: (p:
       </section>
 
       <div className="generate">
-        <div><b>{seconds}-second video</b><span>Next: add your app's screens and brand guidelines.</span></div>
+        <div><b>{seconds}-second video{review && effect !== "none" ? ` · ${EFFECT_NAMES[effect]}` : ""}</b><span>Next: add your app's screens and brand guidelines.</span></div>
         <button className="btn go big" disabled={saving} onClick={next}>{saving ? "Saving…" : "Continue"}</button>
       </div>
     </div>

@@ -186,6 +186,7 @@ header h1 a { display: inline-flex; align-items: center; gap: 10px; }
 
 /* Prompt step and palette */
 .lengths { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.lengths.effects .length b { font-size: 20px; }
 .length { all: unset; box-sizing: border-box; cursor: pointer; border: 2px solid var(--light); border-radius: 14px; padding: 16px; display: grid; gap: 4px; }
 .length b { font-size: 28px; } .length span { color: var(--grey); font-size: 14px; }
 .length.on { border-color: var(--black); background: #f6f6f6; } .length:focus-visible { outline: 3px solid var(--glint); }
@@ -228,3 +229,4 @@ textarea.prompt { width: 100%; font: inherit; font-size: 16px; padding: 14px; bo
 .formats[open] summary { background: var(--black); color: var(--white); } .formats[open] summary::before { background: var(--white); color: var(--black); }
 .formats .specs { position: absolute; left: 0; top: calc(100% + 8px); z-index: 20; width: min(640px, calc(100vw - 32px)); background: var(--white); box-shadow: 0 12px 40px rgba(0,0,0,.18); border: 1px solid var(--light); }
 @media (max-width: 700px) { .formats { position: static; } .block-head { position: relative; } .formats .specs { left: 0; right: 0; width: auto; grid-template-columns: 1fr 1fr; } }
+@media (max-width: 700px) { .lengths.effects { grid-template-columns: 1fr; } .lengths.effects .length { display: flex; align-items: baseline; gap: 10px; text-align: left; } .lengths.effects .length b { font-size: 17px; white-space: nowrap; flex: 0 0 132px; } }

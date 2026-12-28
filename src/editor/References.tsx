@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { SKINS, TEMPLATE_IDS, type Plan, type Skin, type TemplateId } from "../plan";
+import { EFFECT_NAMES, SKINS, TEMPLATE_IDS, type Plan, type Skin, type TemplateId } from "../plan";
 import type { ProjectView } from "../state";
 import { TEMPLATES, template } from "../templates";
 import { api, go, json, mb } from "./api";
@@ -106,7 +106,7 @@ export function References({ p, plan, edit, setProject, fail, flush }: Props) {
 
       <section className="block">
         <h3>Your prompt</h3>
-        <p>{p.brief ? <q>{p.brief}</q> : <span className="note">No prompt: the AI writes from your screens alone.</span>} · {p.seconds ?? 18}-second video · <a href={`#/p/${p.id}/brief`}>Edit</a></p>
+        <p>{p.brief ? <q>{p.brief}</q> : <span className="note">No prompt: the AI writes from your screens alone.</span>} · {p.seconds ?? 18}-second video{p.template === "in-use" && p.effect && p.effect !== "none" ? ` · ${EFFECT_NAMES[p.effect]}` : ""} · <a href={`#/p/${p.id}/brief`}>Edit</a></p>
       </section>
 
       {plan && <section className="block">

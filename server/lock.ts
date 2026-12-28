@@ -6,7 +6,7 @@
  * into a Plan, copying every protected value (template, brand, brief, colours) from the person's project. Nothing here reads the prompt.
  */
 import { z } from "zod";
-import { planSchema, totalSeconds, type Asset, type Plan, type Word } from "../src/plan";
+import { pauseOf, planSchema, totalSeconds, type Asset, type Plan, type Word } from "../src/plan";
 
 export type Element = { id: string; text: string; x: number; y: number };
 export type Screen = { id: string; asset: Asset; elements: Element[] };
@@ -130,13 +130,14 @@ export function compile(input: unknown, base: Plan, c: Catalog): Plan {
   const screen = (id: string) => c.screens.find((s) => s.id === id)!;
   const trims = d.steps.map((s) => base.steps.find((b) => b.assetId === screen(s.screen).asset.id)?.trimStart ?? 0);
   const time = timing([
-    { ideal: 2.8, min: 2, max: 5 },
+    // The Millennial pause holds a silent second before the hook is said, so the hook gets that second on top.
+    { ideal: 2.8 + pauseOf(base) / 30, min: 2 + pauseOf(base) / 30, max: 5 + pauseOf(base) / 30 },
     ...d.steps.map((s, i) => ({ ideal: PACE[s.pace], min: 2.4, max: Math.min(6, (screen(s.screen).asset.duration ?? 6) - trims[i]) })),
     { ideal: 3, min: 2, max: 5 }, { ideal: 2.8, min: 2, max: 5 },
   ], base.seconds);
   const n = d.steps.length;
   const plan = planSchema.parse({
-    template: base.template, skin: base.skin, hands: base.hands, photos: base.photos, story: base.story, brand: { ...base.brand, name: !base.brand.name || base.brand.name === "Your app" ? d.app_name || base.brand.name : base.brand.name }, brief: base.brief, seconds: base.seconds, audio: base.audio, creator: base.creator,
+    template: base.template, skin: base.skin, hands: base.hands, photos: base.photos, story: base.story, brand: { ...base.brand, name: !base.brand.name || base.brand.name === "Your app" ? d.app_name || base.brand.name : base.brand.name }, brief: base.brief, seconds: base.seconds, audio: base.audio, creator: base.creator, effect: base.effect,
     hook: { text: d.hook, duration: time[0] },
     steps: d.steps.map((s, i) => {
       const from = screen(s.screen), e = from.elements.find((x) => x.id === s.tap);

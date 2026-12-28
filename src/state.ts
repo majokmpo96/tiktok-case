@@ -2,7 +2,7 @@ import type { LogEntry } from "../server/agent";
 import type { Guidelines } from "../server/guidelines";
 import type { Metrics } from "../server/metrics";
 import type { Report } from "../server/qa";
-import type { Asset, Plan, TemplateId } from "./plan";
+import type { Asset, Effect, Plan, TemplateId } from "./plan";
 
 /** A render of one iteration, checked by the design audit. */
 export type Version = {
@@ -21,7 +21,7 @@ export type Project = {
   assets: Record<string, Asset>; guidelines: Guidelines | null; plan: Plan | null;
   iterations: Iteration[]; versions: Version[]; job: Job | null; publication: Publication | null;
   /** The main prompt and length, asked right after the template. */
-  brief?: string; seconds?: number;
+  brief?: string; seconds?: number; effect?: Effect;
   /** Colours read from the screens and brand guidelines: the only colours the video may use. */
   palette?: string[];
 };

@@ -5,7 +5,7 @@ import {
   AbsoluteFill, Sequence, continueRender, delayRender, random,
   spring, useCurrentFrame,
 } from "remotion";
-import { FPS, H, W, type Asset, type Plan } from "../plan";
+import { FPS, H, W, pauseOf, type Asset, type Plan } from "../plan";
 import {
   HOOK_PANEL, PANEL, anim, hookProgress, hookRect, photoOf, rewardRect, scenes, stepBeats, stepRect, type Scene,
 } from "../timeline";
@@ -278,13 +278,13 @@ const UseHook: React.FC<{ s: Scene & { type: "hook" }; p: AdProps }> = ({ s, p }
   const t = useCurrentFrame();
   const a = p.assets[s.assetId], c = p.plan.creator;
   if (c?.hook) return <>
-    <CreatorShot files={p.files ?? "/files/"} file={c.hook} voice={nativeScenes(p.plan).includes(sceneIndex(p, "hook"))} />
-    <Chip text={p.plan.hook.text} t={t} size={fit(p.plan.hook.text, 64, 48)} top={150} />
+    <CreatorShot files={p.files ?? "/files/"} file={c.hook} voice={nativeScenes(p.plan).includes(sceneIndex(p, "hook"))} shake={p.plan.effect === "genz-shake"} />
+    <Chip text={p.plan.hook.text} t={t - pauseOf(p.plan)} size={fit(p.plan.hook.text, 64, 48)} top={150} />
     <AiLabel />
   </>;
   return <>
     <LockedScreen a={a} rect={hookRect(a, s, t, "in-use")} time={s.trimStart} frozen layout="in-use" />
-    <Chip text={p.plan.hook.text} t={t} size={fit(p.plan.hook.text, 64, 48)} top={150} />
+    <Chip text={p.plan.hook.text} t={t - pauseOf(p.plan)} size={fit(p.plan.hook.text, 64, 48)} top={150} />
   </>;
 };
 
@@ -312,7 +312,7 @@ const UseReward: React.FC<{ s: Scene & { type: "reward" }; p: AdProps }> = ({ s,
   const { reward, brand } = p.plan;
   const a = p.assets[s.assetId], c = p.plan.creator;
   if (c?.verdict) return <>
-    <CreatorShot files={p.files ?? "/files/"} file={c.verdict} voice={nativeScenes(p.plan).includes(sceneIndex(p, "reward"))} />
+    <CreatorShot files={p.files ?? "/files/"} file={c.verdict} voice={nativeScenes(p.plan).includes(sceneIndex(p, "reward"))} shake={p.plan.effect === "genz-shake"} />
     {reward.effect !== "none" && <Confetti t={t} mode={reward.effect} colors={[brand.primary, "#FFFFFF", "#FFC93C"]} />}
     <LockedScreen a={a} rect={rewardRect(a, t, "in-use", null, true)} time={s.trimStart} frozen layout="in-use" />
     <Chip text={reward.text} t={t} size={fit(reward.text, 74, 56)} bg={brand.primary} top={140} />
@@ -435,7 +435,7 @@ export const Ad: React.FC<AdProps> = (p) => {
       {tpl === "in-use" && <DarkStage p={p} />}
       {tpl === "in-use" && p.plan.creator?.broll && (() => {
         const st = scenes(p.plan).filter((x) => x.type === "step");
-        return <Sequence from={st[0].from} durationInFrames={st.reduce((n, x) => n + x.frames, 0)}><CreatorBroll files={p.files ?? "/files/"} file={p.plan.creator.broll} /></Sequence>;
+        return <Sequence from={st[0].from} durationInFrames={st.reduce((n, x) => n + x.frames, 0)}><CreatorBroll files={p.files ?? "/files/"} file={p.plan.creator.broll} shake={p.plan.effect === "genz-shake"} /></Sequence>;
       })()}
       {tpl === "steps" && stockBg(p) && <Backdrop files={p.files ?? "/files/"} file={stockBg(p)!} dim={0.2} />}
       {scenes(p.plan).map((s, i) => <Sequence key={i} from={s.from} durationInFrames={s.frames}>{scene(s)}</Sequence>)}
