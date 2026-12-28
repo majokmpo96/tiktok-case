@@ -7,6 +7,8 @@ import { LIP_SYNC } from "./Creator";
 import { creatorLine, madeFor, musicOf, spoken, ttsVoiceOf } from "../sound";
 import { scenes, totalFrames } from "../timeline";
 
+/** Frames of media loaded ahead of time in the preview. */
+export const PRELOAD = 45;
 const LEAD = 5; // frames into a scene before its line starts
 
 /**
@@ -53,7 +55,9 @@ export function Soundtrack({ plan, files }: { plan: Plan; files: string }) {
       // Music well under the voice, and lower still while anyone speaks.
       return fade * interpolate(duck(f), [0, 1], [0.32, 0.1]);
     }} />}
-    {lines.map((l) => <Sequence key={l.scene} from={l.from} durationInFrames={l.frames} layout="none">
+    {/* Each line is loaded a second and a half before it plays: in the preview, a line fetched only when it starts
+        would come in late and out of step with her lips. */}
+    {lines.map((l) => <Sequence key={l.scene} from={l.from} durationInFrames={l.frames} premountFor={PRELOAD}>
       <Audio src={files + l.file} playbackRate={l.rate} volume={1} {...(l.own ? { pauseWhenBuffering: true, acceptableTimeShiftInSeconds: LIP_SYNC } : {})} />
     </Sequence>)}
   </>;

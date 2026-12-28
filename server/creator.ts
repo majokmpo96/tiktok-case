@@ -121,14 +121,37 @@ export function speechParts(log: string, duration: number): [number, number][] {
   return out;
 }
 /** Joins the closest stretches until there is one per line. Null when there are fewer stretches than lines. */
-export function toLines(parts: [number, number][], n: number): [number, number][] | null {
-  const p = parts.map((x) => [...x] as [number, number]);
-  while (p.length > n) {
-    let k = 0;
-    for (let i = 1; i < p.length - 1; i++) if (p[i + 1][0] - p[i][1] < p[k + 1][0] - p[k][1]) k = i;
-    p.splice(k, 2, [p[k][0], p[k + 1][1]]);
+export function toLines(parts: [number, number][], words: number[]): [number, number][] | null {
+  // Stretches of speech grouped into one per line. She may pause inside a line, so the breaks between lines are the
+  // pauses that best fit how many words each line has, longer pauses first: the k-th break should fall where the
+  // first k lines' share of the words puts it, measured in speaking time.
+  const m = parts.length, n = words.length;
+  if (m < n || !n) return null;
+  const talk: number[] = []; // speaking time up to the end of each stretch
+  parts.forEach(([a, b], i) => talk.push((talk[i - 1] ?? 0) + (b - a)));
+  const total = talk[m - 1], all = words.reduce((x, y) => x + y, 0) || n;
+  const share: number[] = []; words.forEach((w, i) => share.push((share[i - 1] ?? 0) + w / all));
+  const cost = (j: number, k: number) => Math.abs(talk[j] - share[k] * total) - 1.5 * (parts[j + 1][0] - parts[j][1]);
+  // best[k][j]: cheapest way to place breaks 0..k with break k after stretch j.
+  const best: number[][] = [], from: number[][] = [];
+  for (let k = 0; k < n - 1; k++) {
+    best.push([]); from.push([]);
+    for (let j = 0; j < m - 1; j++) {
+      best[k][j] = Infinity; from[k][j] = -1;
+      if (j < k || m - 1 - j < n - 1 - k) continue;
+      if (k === 0) { best[k][j] = cost(j, 0); continue; }
+      for (let i = k - 1; i < j; i++) if (best[k - 1][i] + cost(j, k) < best[k][j]) { best[k][j] = best[k - 1][i] + cost(j, k); from[k][j] = i; }
+    }
   }
-  return p.length === n ? p : null;
+  const cuts: number[] = [];
+  if (n > 1) {
+    let j = best[n - 2].indexOf(Math.min(...best[n - 2]));
+    for (let k = n - 2; k >= 0; k--) { cuts.unshift(j); j = from[k][j]; }
+  }
+  const out: [number, number][] = [];
+  let start = 0;
+  for (const j of [...cuts, m - 1]) { out.push([parts[start][0], parts[j][1]]); start = j + 1; }
+  return out;
 }
 
 /** The same words in the same order, ignoring case and punctuation; at most two filler words around them. */
@@ -188,16 +211,18 @@ async function take(n: number, lines: Line[], plan: Plan, image: Buffer | null, 
     const length = Number((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", abs(file)])).stdout.trim()) || 0;
     const { stderr } = await run("ffmpeg", ["-hide_banner", "-nostats", "-i", abs(file), "-vn", "-af", "silencedetect=noise=-32dB:d=0.35", "-f", "null", "-"], { maxBuffer: 1 << 22 });
     // The first part of a take with an effect is the pause or the phone being set down: no line starts before it.
-    const parts = toLines(speechParts(stderr, length).filter(([, b]) => b > lead + 0.2), lines.length);
+    const parts = toLines(speechParts(stderr, length).filter(([, b]) => b > lead + 0.2), lines.map((l) => l.text.split(/\s+/).length));
     if (!parts) continue;
     // Her voice is evened out over the whole take at once (short lines can't be measured alone), with a compressor so
     // every line sits clearly in front of the music; the lines are cut from that.
     const voice = `audio/voice-creator-${hash("take-v2", file)}.wav`;
     await once(voice, (tmp) => run("ffmpeg", ["-y", "-loglevel", "error", "-i", abs(file), "-vn",
       "-af", "highpass=f=80,acompressor=threshold=-26dB:ratio=3.5:attack=4:release=90:makeup=5,loudnorm=I=-14:TP=-1.2:LRA=7", "-ar", "48000", "-ac", "1", "-f", "wav", tmp]));
+    console.log(`Take ${n + 1}: ${lines.map((l, i) => `“${l.text}” ${parts[i][0].toFixed(2)}–${parts[i][1].toFixed(2)}s`).join(", ")}`);
     const cuts = await Promise.all(lines.map(async (l, i) => {
-      const [a, b] = parts[i], start = Math.max(0, a - 0.06), end = Math.min(length, b + 0.12);
-      const out = `audio/voice-creator-${hash("t2", file, String(i), l.text)}.wav`;
+      // A little room on both sides: quiet first and last sounds ("…paperwork") fall under the silence threshold.
+      const [a, b] = parts[i], start = Math.max(0, a - 0.08, i ? parts[i - 1][1] + 0.03 : 0), end = Math.min(length, b + 0.3, i + 1 < parts.length ? parts[i + 1][0] - 0.05 : length);
+      const out = `audio/voice-creator-${hash("t3", file, String(i), l.text, start.toFixed(3), end.toFixed(3))}.wav`;
       await once(out, (tmp) => run("ffmpeg", ["-y", "-loglevel", "error", "-ss", start.toFixed(3), "-to", end.toFixed(3), "-i", abs(voice), "-f", "wav", tmp]));
       const h = await heard(abs(out), signal);
       return h.clean && saysLine(h.said, l.text) ? { ...l, file: out, seconds: end - start, start, take: file } : null;

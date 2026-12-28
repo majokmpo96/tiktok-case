@@ -66,7 +66,7 @@ const gemini = http.createServer((q, r) => { let body = ""; q.on("data", (c) => 
     if (/steps back from the camera into frame/.test(text)) propped = true;
     const lines = [...text.matchAll(/\d+\. "([^"]*)"/g)].map((m) => m[1]);
     filmed++;
-    const data = lines.length ? takeClip(lines, /silently|props the phone/.test(text) ? 1.1 : 0.3) : clip;
+    const data = lines.length ? takeClip(lines, /silently|steps back from the camera/.test(text) ? 1.3 : 0.3) : clip;
     r.end(JSON.stringify({ id: `c${filmed}`, status: "completed", steps: [{ type: "model_output", content: [{ type: "video", mime_type: "video/mp4", data }] }] }));
     return;
   }
@@ -180,6 +180,8 @@ if (process.env.EXPECT_PHOTOS !== "0") {
   await send("POST", `${R}/generate`, {});
   const g2 = await wait("the propped-up creator review", 300, async () => { const x = await get(R); return x.job?.finishedAt && x.job.startedAt !== g.job.startedAt && x; });
   assert.equal(g2.job.error, undefined, g2.job.error); assert.ok(propped, "the take opens with the phone being propped up");
+  const own2 = g2.plan.creator.lines.length, said2 = g2.plan.steps.length + 3;
+  assert.equal(own2, said2, `with the Gen Z shake too, every line is in her own voice (${own2} of ${said2})`);
   const { id: rs } = await send("POST", `${R}/render`, { purpose: "audit" });
   const { id: re, reused: again } = await send("POST", `${R}/render`, { purpose: "export" });
   assert.ok(again && re === rs, "export of the same plan uses the same render, even while it runs");

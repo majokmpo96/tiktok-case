@@ -12,7 +12,7 @@ import {
 import { HandBack, Thumb } from "./Hand";
 import { PhotoBackdrop, TapRing } from "./Photo";
 import { Backdrop, StoryShot } from "./Story";
-import { Soundtrack } from "./Sound";
+import { PRELOAD, Soundtrack } from "./Sound";
 import { CreatorBroll, CreatorPip, CreatorShot, Propped } from "./Creator";
 import { creatorLine, spoken } from "../sound";
 import { LockedScreen } from "./LockedScreen";
@@ -442,10 +442,10 @@ export const Ad: React.FC<AdProps> = (p) => {
       {tpl === "in-use" && <DarkStage p={p} />}
       {tpl === "in-use" && p.plan.creator?.broll && (() => {
         const st = scenes(p.plan).filter((x) => x.type === "step");
-        return <Sequence from={st[0].from} durationInFrames={st.reduce((n, x) => n + x.frames, 0)}><CreatorBroll files={p.files ?? "/files/"} file={p.plan.creator.broll} /></Sequence>;
+        return <Sequence from={st[0].from} durationInFrames={st.reduce((n, x) => n + x.frames, 0)} premountFor={PRELOAD}><CreatorBroll files={p.files ?? "/files/"} file={p.plan.creator.broll} /></Sequence>;
       })()}
       {tpl === "steps" && stockBg(p) && <Backdrop files={p.files ?? "/files/"} file={stockBg(p)!} dim={0.2} />}
-      {scenes(p.plan).map((s, i) => <Sequence key={i} from={s.from} durationInFrames={s.frames}>{scene(s)}</Sequence>)}
+      {scenes(p.plan).map((s, i) => <Sequence key={i} from={s.from} durationInFrames={s.frames} premountFor={PRELOAD}>{scene(s)}</Sequence>)}
       {tpl === "in-use" && <SpeedOverlay p={p} />}
       {p.plan.audio && <Soundtrack plan={p.plan} files={p.files ?? "/files/"} />}
     </AbsoluteFill>

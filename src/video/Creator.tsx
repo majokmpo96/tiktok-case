@@ -40,19 +40,20 @@ export function propAt(f: number): { rot: number; x: number; y: number } {
  * It takes her clip by name, never other content, so the move and its blur can only ever touch her footage.
  */
 export const Propped: React.FC<{ files: string; file: string }> = ({ files, file }) => {
-  const f = useCurrentFrame();
+  // The same elements on every frame, still or moving: a change of structure would load her video again in the preview
+  // and put it out of step with her voice.
+  const f = Math.min(useCurrentFrame(), PROP_FRAMES);
   const shot = <CreatorShot files={files} file={file} from={0} />;
-  if (f >= PROP_FRAMES) return shot;
   const { rot, x, y } = propAt(f), was = propAt(Math.max(0, f - 1));
   const a = (Math.abs(rot) * Math.PI) / 180;
   const cover = Math.cos(a) + (1920 / 1080) * Math.sin(a) + (2 * Math.abs(y)) / 100 + (2 * Math.abs(x)) / 100;
   // Motion blur from how fast it moves; the exposure settles as the phone comes to rest.
   const speed = Math.abs(rot - was.rot) + Math.abs(y - was.y) + Math.abs(x - was.x);
-  const blur = Math.min(9, speed * 1.6), light = interpolate(f, [0, 15], [1.22, 1], { extrapolateRight: "clamp" });
+  const blur = f >= PROP_FRAMES ? 0 : Math.min(9, speed * 1.6), light = interpolate(f, [0, 15], [1.22, 1], { extrapolateRight: "clamp" });
   // Her hand lets go of the phone, close to the lens and out of focus, at the bottom corner.
   const hand = interpolate(f, [7, 11, 16, 20], [0, 0.85, 0.85, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   return <AbsoluteFill style={{ overflow: "hidden" }}>
-    <AbsoluteFill style={{ transform: `translate(${x}%, ${y}%) rotate(${rot}deg) scale(${Math.max(1, cover)})`, filter: `blur(${blur.toFixed(1)}px) brightness(${light.toFixed(3)})` }}>{shot}</AbsoluteFill>
+    <AbsoluteFill style={f >= PROP_FRAMES ? {} : { transform: `translate(${x}%, ${y}%) rotate(${rot}deg) scale(${Math.max(1, cover)})`, filter: `blur(${blur.toFixed(1)}px) brightness(${light.toFixed(3)})` }}>{shot}</AbsoluteFill>
     {hand > 0 && <div style={{ position: "absolute", right: -260, bottom: interpolate(f, [7, 20], [-420, -620]), width: 760, height: 760, borderRadius: "50%", background: "radial-gradient(circle at 40% 40%, rgba(196,140,112,.95), rgba(120,78,60,.9) 55%, rgba(60,38,30,0) 72%)", filter: "blur(40px)", opacity: hand }} />}
   </AbsoluteFill>;
 };

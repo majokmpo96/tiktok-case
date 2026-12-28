@@ -211,3 +211,16 @@ test("the creator is an adult who isn't anyone real, described only by who and w
   assert.ok(bad("a mechanic", "a garage with the app logo on the wall").includes("creator-filmed-by-code"));
   assert.ok(rules(with_((d) => { delete d.creator; })).includes("format"), "a draft without a creator is refused");
 });
+
+test("her take is split into lines by their words, even when she pauses inside a line", async () => {
+  const { toLines } = await import("./creator");
+  // "i tried writing up a brake job … without the paperwork" (10 words, a long pause inside), then
+  // "car's here, new work order" (5) and "joe asks for the plate" (5), with shorter pauses between them.
+  const parts: [number, number][] = [[1.6, 3.2], [4.1, 5.4], [5.9, 7.6], [8.1, 9.7]];
+  assert.deepEqual(toLines(parts, [10, 5, 5]), [[1.6, 5.4], [5.9, 7.6], [8.1, 9.7]]);
+  // One stretch per line: kept as it is.
+  assert.deepEqual(toLines([[1, 2], [3, 4]], [3, 3]), [[1, 2], [3, 4]]);
+  assert.equal(toLines([[1, 2]], [3, 3]), null, "fewer stretches than lines can't be split");
+  // A pause inside the first line, and the second line itself broken in two.
+  assert.deepEqual(toLines([[0, 2], [2.9, 4], [4.6, 5.3], [6.1, 6.9]], [9, 5]), [[0, 4], [4.6, 6.9]]);
+});
