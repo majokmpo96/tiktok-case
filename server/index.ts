@@ -430,6 +430,8 @@ app.post("/api/projects/:id/generate", async (q, r) => {
       : e instanceof Anthropic.AuthenticationError ? "The API key was rejected. Check ANTHROPIC_API_KEY."
       : e instanceof Anthropic.RateLimitError ? "The API rate limit was reached. Wait a minute and try again."
       : e instanceof Anthropic.APIConnectionError ? "The Claude API couldn't be reached. Check the server's network access."
+      : e instanceof Anthropic.APIError && /credit balance/i.test(e.message) ? "The Anthropic account is out of credit. Add credit in the Claude Console (Billing), then generate again."
+      : e instanceof Anthropic.APIError && e.status ? `The Claude API refused the request (${e.status}). Your ad wasn't changed. Try again; if it repeats, check the Anthropic account.`
       : "The agent stopped unexpectedly. Your ad wasn't changed.";
     job.log.push({ kind: "error", text: job.error });
   } finally {

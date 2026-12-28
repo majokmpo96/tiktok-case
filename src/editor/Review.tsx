@@ -147,6 +147,8 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
   const v = mine.find((x) => x.id === shown) ?? latest;
   const it = p.iterations.at(-1);
   const valid = plan && planSchema.safeParse(plan).success && plan.steps.length > 0 && plan.steps.every((s) => p.assets[s.assetId]);
+  // Until a generation has finished, the plan is the template's placeholder copy: it is never shown as the video.
+  const made = p.iterations.length > 0;
   const inputProps = useMemo(() => ({ plan: plan!, assets: Object.fromEntries(Object.values(p.assets).map((a) => [a.id, { ...a, url: file(a.master) }])), stock: p.stock }), [plan, p.assets, p.stock]);
   const seek = (key: string) => {
     if (!valid) return;
@@ -167,23 +169,24 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
   return (
     <div className="review">
       <main className="stage">
-        {valid && !generating ? <>
+        {valid && !generating && made ? <>
           <div className="fit"><div><Player ref={player} component={Ad} inputProps={inputProps} durationInFrames={totalFrames(plan)} fps={FPS} compositionWidth={W} compositionHeight={H} style={{ width: "100%", height: "100%" }} controls loop autoPlay initiallyMuted acknowledgeRemotionLicense /></div></div>
           <p className="meta">{template(p.template).name} · {totalSeconds(plan).toFixed(1)}s · preview</p>
         </> : <div className="generating" role="status">
           <p className="kicker">Step 4 of 5</p>
-          <h2>{job?.error ? "Generation stopped" : generating || !plan ? "Generating your video" : "This video can't be shown"}</h2>
-          {!generating && plan && !job?.error && <p className="note">This page has an older version of the editor. <button className="btn link" onClick={() => location.reload()}>Reload the page</button></p>}
+          <h2>{job?.error ? "Generation stopped" : generating || !plan ? "Generating your video" : !made ? "Your video hasn't been generated yet" : "This video can't be shown"}</h2>
+          {!generating && plan && made && !job?.error && <p className="note">This page has an older version of the editor. <button className="btn link" onClick={() => location.reload()}>Reload the page</button></p>}
           {job && <Elapsed since={job.startedAt} until={job.finishedAt} />}
-          <ol className="stages">
+          {job && <ol className="stages">
             <li className="done">Screens read</li>
             <li className={job?.log.some((e) => e.kind === "accepted") ? "done" : "now"}>Writing the copy · every claim checked against your files</li>
             <li className={job?.log.some((e) => e.kind === "done" || e.kind === "info") ? "done" : job?.log.some((e) => e.kind === "accepted") ? "now" : ""}>Reviewing the storyboard</li>
             {(plan?.hands === "photo" || job?.log.some((e) => /^(Filming|Photo \d|Realistic hands|No Gemini key on the server, so the hands)/.test(e.text))) && <li className={job?.finishedAt || job?.log.some((e) => /^Making music/.test(e.text)) ? "done" : job?.log.some((e) => /^(Filming|Photo \d|Realistic hands|No Gemini key on the server, so the hands)/.test(e.text)) ? "now" : ""}>Filming scenes with Veo and making photos with Gemini{(() => { const m = [...(job?.log ?? [])].reverse().find((e) => /^Photo \d/.test(e.text)); return m ? ` · ${m.text.toLowerCase()}` : ""; })()}</li>}
             {job?.log.some((e) => /^Filming the creator/.test(e.text)) && <li className={job?.finishedAt || job?.log.some((e) => /^Making music/.test(e.text)) ? "done" : "now"}>Filming the creator with Gemini{(() => { const m = [...(job?.log ?? [])].reverse().find((e) => /filmed$/.test(e.text)); return m ? ` · ${m.text.toLowerCase()}` : ""; })()}</li>}
             {job?.log.some((e) => /^Making music/.test(e.text)) && <li className={job?.finishedAt ? "done" : "now"}>Making music with Lyria and a voiceover with Gemini</li>}
-          </ol>
+          </ol>}
           {job?.error && <><p className="error">{job.error}</p><button className="btn go" onClick={again}>Try again</button></>}
+          {!job && !made && plan && <button className="btn go" onClick={again}>Generate</button>}
         </div>}
       </main>
 
