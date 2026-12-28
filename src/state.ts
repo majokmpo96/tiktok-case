@@ -31,7 +31,12 @@ export type Project = {
   brief?: string; seconds?: number; effect?: Effect;
   /** Colours read from the screens and brand guidelines: the only colours the video may use. */
   palette?: string[];
+  /** A preview link: anyone with it watches this copy of the video in the browser, and nothing else of the project. */
+  share?: Share | null;
 };
+export type Share = { token: string; plan: Plan; at: string };
+/** What a preview link's page receives. */
+export type Shared = { name: string; at: string; plan: Plan; assets: Record<string, Asset & { url: string }>; stock: string[] };
 export type Integration = { connected: boolean; account: string | null; connectedAt: string | null; lastImport: string | null };
 export type ProjectView = Project & { metrics: Metrics | null; agentReady: boolean; photosReady: boolean; integration: Integration; stock: string[] };
 

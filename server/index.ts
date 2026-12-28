@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "
 import { mkdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import express, { type NextFunction, type Request, type Response } from "express";
 import multer from "multer";
@@ -14,7 +14,7 @@ import { audioReady } from "../src/sound";
 import { AudioFailed, audioFor } from "./audio";
 import { CreatorFailed, creatorFor } from "./creator";
 import { spendClaude, tally } from "./costs";
-import type { Home, Integration, Iteration, Job, Project, ProjectView, Status, Summary, Version } from "../src/state";
+import type { Home, Integration, Iteration, Job, Project, ProjectView, Status, Summary, Version, Shared } from "../src/state";
 import { template as templateInfo } from "../src/templates";
 import { AgentFailed, liveClient, runAgent } from "./agent";
 import { GUIDE_LIMIT_MB, fromFile, fromLink } from "./guidelines";
@@ -72,6 +72,39 @@ app.use(express.json({ limit: "1mb" }));
 const BUILD = (() => { try { return /src="(\/assets\/[^"]+\.js)"/.exec(readFileSync("dist/index.html", "utf8"))?.[1] ?? ""; } catch { return ""; } })();
 app.use("/api", (_q, r, n) => { if (BUILD) r.setHeader("x-editor-build", BUILD); n(); });
 app.get("/healthz", (_q, r) => { r.send("ok"); });
+/* ---------- Preview links: open without the password, each to one copy of one video and its own files. ---------- */
+const sharedBy = (token: string) => (/^[\w-]{24}$/.test(token) ? db.projects.find((p) => p.share?.token === token) ?? null : null);
+/** The files a shared video plays: its screens, photos and clips, voice and music, and the template's backdrop. Nothing else. */
+function sharedFiles(p: Project, plan: Plan) {
+  const said = new Set<string>(), files = new Set<string>();
+  const walk = (x: unknown) => { if (typeof x === "string") said.add(x); else if (x && typeof x === "object") Object.values(x).forEach(walk); };
+  walk(plan);
+  for (const x of said) if (/^(photos|audio)\/[\w.-]+$/.test(x)) files.add(x);
+  const assets = Object.values(p.assets).filter((a) => said.has(a.id));
+  for (const a of assets) files.add(a.master);
+  for (const f of STOCK) files.add(`stock/${f}`);
+  return { files, assets };
+}
+const noIndex = (r: Response) => r.set("X-Robots-Tag", "noindex, nofollow").set("Referrer-Policy", "no-referrer");
+app.get("/api/share/:token", (q, r) => {
+  const p = sharedBy(q.params.token);
+  if (!p?.share) return void noIndex(r).status(404).json({ error: "This preview link isn't active." });
+  const { assets } = sharedFiles(p, p.share.plan), base = `/s/${p.share.token}/files/`;
+  const out: Shared = { name: p.name, at: p.share.at, plan: p.share.plan, stock: STOCK, assets: Object.fromEntries(assets.map((a) => [a.id, { ...a, url: base + a.master }])) };
+  noIndex(r).json(out);
+});
+app.get("/s/:token/files/*rest", (q, r) => {
+  const p = sharedBy(q.params.token), rel = ([] as string[]).concat((q.params as { rest?: string | string[] }).rest ?? []).join("/");
+  if (!p?.share || !sharedFiles(p, p.share.plan).files.has(rel)) return void r.sendStatus(404);
+  noIndex(r).sendFile(rel.startsWith("stock/") ? path.join(STOCK_DIR, rel.slice(6)) : path.join(DATA, rel), { maxAge: "1h", dotfiles: "deny" });
+});
+app.get("/s/:token", (q, r) => {
+  if (!sharedBy(q.params.token)?.share) return void noIndex(r).status(404).send("This preview link isn't active.");
+  noIndex(r).sendFile(path.resolve("dist/index.html"));
+});
+// The editor's code and fonts, which the preview page needs too. Projects and the API stay behind the password.
+app.use("/assets", express.static("dist/assets", { index: false, maxAge: "1y", immutable: true }));
+
 // Browsers resend a saved password with requests that other sites trigger, so those are refused.
 app.use((q, r, next) => (q.method !== "GET" && q.headers["sec-fetch-site"] === "cross-site" ? void r.sendStatus(403) : next()));
 // Set APP_PASSWORD when the app is reachable from the internet: every agent run spends the owner's API credit.
@@ -205,6 +238,21 @@ app.post("/api/projects", async (q, r) => {
 });
 
 app.get("/api/projects/:id", (q, r) => { r.json(view(find(q.params.id))); });
+
+/** A preview link for the video as it is now. The same link shows the newer copy when it is made again. */
+app.post("/api/projects/:id/share", async (q, r) => {
+  const p = find(q.params.id), plan = p.plan && planSchema.safeParse(p.plan);
+  if (!plan?.success) throw new BadInput("There is no video to share yet.");
+  p.share = { token: p.share?.token ?? randomBytes(18).toString("base64url"), plan: plan.data, at: now() };
+  await touch(p);
+  r.json(view(p));
+});
+app.delete("/api/projects/:id/share", async (q, r) => {
+  const p = find(q.params.id);
+  p.share = null;
+  await touch(p);
+  r.json(view(p));
+});
 
 app.patch("/api/projects/:id", async (q, r) => {
   const p = find(q.params.id);

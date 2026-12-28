@@ -109,6 +109,32 @@ function Publish({ p, v, setProject, fail }: { p: ProjectView; v: Version; setPr
 
 type Props = { p: ProjectView; plan: Plan | null; edit: (plan: Plan) => void; setProject: (p: ProjectView) => void; fail: (e: unknown) => void; flush: () => Promise<void>; refresh: () => Promise<void> };
 
+/** A link to watch the video in the browser, for approval before it is rendered. */
+function SharePanel({ p, plan, working, setProject, fail, flush }: { p: ProjectView; plan: Plan; working: boolean; setProject: (p: ProjectView) => void; fail: (e: unknown) => void; flush: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false), [copied, setCopied] = useState(false);
+  const link = p.share ? `${location.origin}/s/${p.share.token}` : null;
+  const old = !!p.share && JSON.stringify(p.share.plan) !== JSON.stringify(plan);
+  const call = async (method: "POST" | "DELETE") => {
+    setBusy(true); setCopied(false);
+    try { await flush(); setProject(await api<ProjectView>(`/api/projects/${p.id}/share`, { method })); } catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  const copy = async () => { if (!link) return; try { await navigator.clipboard.writeText(link); setCopied(true); } catch { setCopied(false); } };
+  return <section className="block share-link">
+    <h3>Preview link</h3>
+    {!link ? <>
+      <p className="note">Share the video for approval before it is rendered. Anyone with the link can watch it in their browser, without the password; it opens nothing else of this project.</p>
+      <button className="btn" disabled={busy || working} onClick={() => call("POST")}>{busy ? "Making the link…" : "Create a preview link"}</button>
+    </> : <>
+      <div className="row nowrap"><input readOnly value={link} aria-label="Preview link" onFocus={(e) => e.currentTarget.select()} /><button className="btn" onClick={copy}>{copied ? "Copied" : "Copy"}</button></div>
+      <p className="note">{old ? "You changed the video after sharing it: the link still shows the earlier copy." : `Shows the video as it was on ${new Date(p.share!.at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}.`} It plays in the browser and isn't the audited export.</p>
+      <div className="row">
+        {old && <button className="btn" disabled={busy || working} onClick={() => call("POST")}>Show this version on the link</button>}
+        <button className="btn link" disabled={busy} onClick={() => call("DELETE")}>Stop sharing</button>
+      </div>
+    </>}
+  </section>;
+}
+
 export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Props) {
   const player = useRef<PlayerRef>(null);
   const [ask, setAsk] = useState("");
@@ -174,6 +200,8 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
           <button className="action" disabled={working || !valid} onClick={() => renderAs("audit")}><span className="n">1</span><b>Design audit</b><span>Render the video and compare every key frame with your original files.</span></button>
           <button className="action" disabled={working || !valid} onClick={() => renderAs("export")}><span className="n">2</span><b>Render and export</b><span>Get the MP4, then publish it. Only a version that passes the audit can leave.</span></button>
         </div>
+
+        {valid && <SharePanel p={p} plan={plan!} working={working} setProject={setProject} fail={fail} flush={flush} />}
 
         {latest && running(latest) && <Progress v={latest} />}
         {!working && pre && <p className="note ahead">{running(pre) ? `Rendering ahead in the background · ${pre.stage === "rendering" ? `${Math.round(pre.progress * 100)}%` : pre.stage === "checking" ? "checking" : "waiting"}. The audit and export will be ready sooner; editing starts it again.` : pre.stage === "done" ? "Rendered ahead: the design audit and export are ready." : null}</p>}

@@ -9,6 +9,7 @@ import { Brief } from "./Brief";
 import { Loader, Mark } from "./Mark";
 import { References } from "./References";
 import { Review } from "./Review";
+import { SharePage } from "./Share";
 import { Templates } from "./Templates";
 import { api, go, json, onBeforeReload } from "./api";
 
@@ -116,4 +117,5 @@ function DetailPage({ id, fail }: { id: string; fail: (e: unknown) => void }) {
   return p ? <Detail p={p} fail={fail} setProject={setP} /> : <Loader />;
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+const shared = /^\/s\/([\w-]{24})\/?$/.exec(location.pathname);
+createRoot(document.getElementById("root")!).render(shared ? <SharePage token={shared[1]} /> : <App />);

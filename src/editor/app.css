@@ -236,3 +236,14 @@ table.costs { width: 100%; border-collapse: collapse; margin: 12px 0 4px; }
 table.costs td { padding: 10px 0; border-top: 1px solid #e3e3e3; vertical-align: top; }
 table.costs td:last-child { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; padding-left: 16px; }
 table.costs td span { display: block; font-size: 13px; opacity: .65; margin-top: 2px; overflow-wrap: anywhere; }
+
+/* ---------- Preview link page ---------- */
+.share { min-height: 100dvh; display: flex; align-items: center; justify-content: center; gap: 48px; padding: 32px; box-sizing: border-box; background: #111218; color: #F4F3EF; flex-wrap: wrap; }
+.share-video { height: min(86dvh, calc((100vw - 64px) * 16 / 9)); aspect-ratio: 9 / 16; border-radius: 18px; overflow: hidden; background: #000; box-shadow: 0 20px 60px rgba(0, 0, 0, .45); }
+.share-info { max-width: 380px; display: flex; flex-direction: column; gap: 12px; }
+.share-info h1 { margin: 0; font-size: 34px; line-height: 1.1; }
+.share-info p { margin: 0; color: #C9C9D2; line-height: 1.5; }
+.share-info .kicker { color: #F4F3EF; opacity: .7; }
+.share-info .note { font-size: 14px; color: #9EA0AC; }
+@media (max-width: 760px) { .share { padding: 16px; gap: 20px; } .share-video { height: auto; width: min(100%, calc(80dvh * 9 / 16)); } .share-info { max-width: none; } }
+.share-link input { flex: 1; min-width: 0; }
