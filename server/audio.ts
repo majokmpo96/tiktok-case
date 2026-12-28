@@ -10,6 +10,7 @@ import { musicOf, ttsVoiceOf, ttsWanted } from "../src/sound";
 import { totalSeconds } from "../src/plan";
 import { abs, once } from "./media";
 import { geminiKey, PhotoFailed, refusal } from "./photos";
+import { spendListen, spendMusic, spendSpeech } from "./costs";
 
 const run = promisify(execFile);
 const ENDPOINT = process.env.GEMINI_BASE_URL ?? "https://generativelanguage.googleapis.com";
@@ -31,7 +32,7 @@ const MOOD: Record<string, string> = {
 };
 const hash = (...parts: string[]) => createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 20);
 
-async function generate(models: string[], text: string, config: object, signal: AbortSignal, what: string): Promise<{ data: Buffer; mime: string }> {
+async function generate(models: string[], text: string, config: object, signal: AbortSignal, what: string): Promise<{ data: Buffer; mime: string; model: string }> {
   let last = "";
   for (const model of models) {
     const r = await fetch(`${ENDPOINT}/v1beta/models/${model}:generateContent`, {
@@ -45,7 +46,7 @@ async function generate(models: string[], text: string, config: object, signal: 
     const body: any = await r.json();
     const part = body.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data);
     if (!part) { last = `${what} returned no audio`; continue; }
-    return { data: Buffer.from(part.inlineData.data, "base64"), mime: String(part.inlineData.mimeType ?? "") };
+    return { data: Buffer.from(part.inlineData.data, "base64"), mime: String(part.inlineData.mimeType ?? ""), model };
   }
   throw new AudioFailed(`${last}.`);
 }
@@ -58,7 +59,7 @@ export const genai = () => {
 };
 
 /** Speech through the interactions API: the tone goes in speech_metadata, so the model reads only the line itself. */
-async function speak(text: string, voice: string, style: string, signal: AbortSignal): Promise<{ data: Buffer; mime: string }> {
+async function speak(text: string, voice: string, style: string, signal: AbortSignal): Promise<{ data: Buffer; mime: string; model: string }> {
   let last = "";
   for (const model of TTS) {
     if (signal.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
@@ -70,7 +71,7 @@ async function speak(text: string, voice: string, style: string, signal: AbortSi
         response_format: { type: "audio" },
       }, { timeout: 90_000, signal });
       const a = r.output_audio;
-      if (a?.data) return { data: Buffer.from(a.data, "base64"), mime: String(a.mime_type ?? "") };
+      if (a?.data) return { data: Buffer.from(a.data, "base64"), mime: String(a.mime_type ?? ""), model };
       last = "Gemini speech returned no audio";
     } catch (e: any) {
       const status = Number(e?.status ?? e?.code ?? 0), msg = String(e?.message ?? e);
@@ -88,7 +89,8 @@ const seconds = async (file: string) => Number((await run("ffprobe", ["-v", "err
 export async function line(voice: string, text: string, signal: AbortSignal) {
   const v = VOICE[voice], file = `audio/voice-${voice}-${hash("v4", v.name, v.style, text)}.wav`;
   await once(file, async (tmp) => {
-    const { data, mime } = await speak(text, v.name, v.style, signal);
+    const { data, mime, model } = await speak(text, v.name, v.style, signal);
+    spendSpeech("Voiceover line", model, text.split(/\s+/).length / 2.7);
     const src = `${tmp}.in`; await writeFile(src, data);
     // Some models send WAV, others raw 16-bit PCM ("audio/L16;rate=24000").
     const pcm = /l16|pcm/i.test(mime), rate = Number(/rate=(\d+)/i.exec(mime)?.[1] ?? 24000);
@@ -110,6 +112,7 @@ async function hasVoice(mp3: Buffer, signal: AbortSignal): Promise<boolean> {
   }).catch(() => null);
   if (!r?.ok) return false;
   const j: any = await r.json().catch(() => null);
+  spendListen("Checking the music for voices", process.env.GEMINI_TRANSCRIBE_MODEL?.trim() || "gemini-3.5-flash", j?.usageMetadata);
   const a = String(j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "");
   return /\bVOICE\b/.test(a) && !/\bNO VOICE\b/.test(a);
 }
@@ -123,7 +126,8 @@ export async function bed(mood: string, template: string, length: number, signal
     let data: Buffer | null = null;
     for (const attempt of [0, 1, 2]) {
       const prompt = `Instrumental only: no vocals, no choir, no humming, no vocal chops, no lyrics, no spoken words. ${MOOD[mood]}. Background music for a ${want}-second vertical app ad with a voiceover on top: steady energy, no long intro, clean ending.${attempt ? " Strictly instruments only." : ""}`;
-      const take = (await generate(LYRIA, prompt, {}, signal, "Lyria")).data;
+      const made = await generate(LYRIA, prompt, {}, signal, "Lyria"), take = made.data;
+      spendMusic("Music", made.model);
       if (!(await hasVoice(take, signal))) { data = take; break; }
     }
     if (!data) throw new AudioFailed("Lyria kept adding voices to the music.");

@@ -5,6 +5,10 @@ import type { Report } from "../server/qa";
 import type { Asset, Effect, Plan, TemplateId } from "./plan";
 
 /** A render of one iteration, checked by the design audit. */
+/** What one AI call used and cost, at published rates (server/costs.ts). */
+export type SpendPart = "agent" | "video" | "photos" | "music" | "voice" | "checks";
+export type Spend = { at: string; part: SpendPart; what: string; model: string; amount: number; unit: string; usd: number };
+
 export type Version = {
   id: string; n: number; iteration: number; createdAt: string; plan: Plan; purpose: "audit" | "export" | "simulation";
   simulate: string | null; damaged?: string;
@@ -22,6 +26,7 @@ export type Project = {
   id: string; name: string; template: TemplateId; createdAt: string; updatedAt: string;
   assets: Record<string, Asset>; guidelines: Guidelines | null; plan: Plan | null;
   iterations: Iteration[]; versions: Version[]; job: Job | null; publication: Publication | null;
+  costs?: Spend[];
   /** The main prompt and length, asked right after the template. */
   brief?: string; seconds?: number; effect?: Effect;
   /** Colours read from the screens and brand guidelines: the only colours the video may use. */
@@ -35,5 +40,7 @@ export type Summary = {
   id: string; name: string; template: TemplateId; createdAt: string; updatedAt: string; thumb: string | null; status: Status;
   videoSeconds: number | null; generateSeconds: number; renderSeconds: number; iterations: number; renders: number;
   publication: Publication | null; metrics: Metrics | null;
+  /** AI services, in USD at published rates; null before anything was made. */
+  cost: number | null;
 };
 export type Home = { projects: Summary[]; integration: Integration; agentReady: boolean; photosReady: boolean; previews: TemplateId[]; stock: string[]; sample: { assets: Record<string, Asset & { url: string }>; plans: Record<TemplateId, Plan> } | null };

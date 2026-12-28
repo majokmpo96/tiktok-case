@@ -11,6 +11,7 @@ import { scenes } from "../src/timeline";
 import { genai } from "./audio";
 import { abs, once } from "./media";
 import { geminiKey, PhotoFailed } from "./photos";
+import { spendListen, spendVideo } from "./costs";
 
 const run = promisify(execFile);
 const ENDPOINT = process.env.GEMINI_BASE_URL ?? "https://generativelanguage.googleapis.com";
@@ -41,6 +42,7 @@ async function film(name: string, prompt: string, seconds: number, image: Buffer
       throw new CreatorFailed(/API key|PERMISSION|UNAUTHENTICATED/i.test(msg) ? "The Gemini API key was rejected. Check GEMINI_API_KEY." : `The video model refused the request (${String(e?.status ?? msg).slice(0, 160)}).`);
     }
     const v = r?.output_video;
+    if (v?.data || v?.uri) spendVideo(name === "broll" ? "Room b-roll" : "Creator take", VIDEO, Math.max(3, Math.min(15, Math.ceil(seconds))));
     let data: Buffer;
     if (v?.data) data = Buffer.from(v.data, "base64");
     else if (v?.uri) {
@@ -75,6 +77,7 @@ async function heard(wav: string, signal: AbortSignal): Promise<{ said: string; 
   }).catch(() => null);
   if (!r?.ok) return { said: "", clean: false };
   const j: any = await r.json().catch(() => null);
+  spendListen("Checking her line", HEAR, j?.usageMetadata);
   const [first = "", ...rest] = String(j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "").trim().split("\n");
   return { said: rest.join(" ").trim(), clean: /^\W*CLEAN\b/i.test(first) };
 }

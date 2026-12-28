@@ -13,6 +13,7 @@ import { EFFECTS, MUSIC_MOODS, NO_AUDIO, NO_CREATOR, TEMPLATE_IDS, VOICES, planS
 import { audioReady } from "../src/sound";
 import { AudioFailed, audioFor } from "./audio";
 import { CreatorFailed, creatorFor } from "./creator";
+import { spendClaude, tally } from "./costs";
 import type { Home, Integration, Iteration, Job, Project, ProjectView, Status, Summary, Version } from "../src/state";
 import { template as templateInfo } from "../src/templates";
 import { AgentFailed, liveClient, runAgent } from "./agent";
@@ -165,6 +166,7 @@ const summary = (p: Project): Summary => {
     videoSeconds: plan && plan.steps.length ? totalSeconds(plan) : null,
     generateSeconds: p.iterations.reduce((n, i) => n + i.seconds, 0), renderSeconds: p.versions.reduce((n, v) => n + (v.seconds ?? 0), 0),
     iterations: p.iterations.length, renders: p.versions.filter((v) => !v.simulate).length, publication: p.publication, metrics: metricsOf(p),
+    cost: p.costs?.length ? p.costs.reduce((n, s) => n + s.usd, 0) : null,
   };
 };
 const view = (p: Project): ProjectView => ({ ...p, metrics: metricsOf(p), agentReady: !!process.env.ANTHROPIC_API_KEY, photosReady: !!geminiKey(), integration: db.integration, stock: STOCK });
@@ -348,15 +350,17 @@ app.post("/api/projects/:id/generate", async (q, r) => {
   };
   r.json({ ok: true });
   await save();
-  try {
+  // Everything this generation makes with an AI service is charged to the project.
+  const first = p.plan;
+  await tally((p.costs ??= []), async () => { try {
     if (!process.env.ANTHROPIC_API_KEY) {
       // No key: the template's structure with placeholder copy, for the person to write.
-      const base = p.plan;
+      const base = first;
       const plan = planSchema.parse({ ...base, steps: base.steps.length ? base.steps : screens(p).slice(0, 4).map((a, i) => newStep(a, i)) });
       await record(plan, false, "The agent is off because the server has no Anthropic API key. The template is filled with placeholder copy for you to edit.");
       return;
     }
-    const assets = structuredClone(p.assets), base = structuredClone(p.plan);
+    const assets = structuredClone(p.assets), base = structuredClone(first);
     await verifyAssets(Object.values(assets));
     const catalog = catalogOf(assets, base.brief);
     const images = Object.fromEntries(await Promise.all(catalog.screens.map(async (s) => [s.id, await jpegOf(s.asset)])));
@@ -364,7 +368,7 @@ app.post("/api/projects/:id/generate", async (q, r) => {
     const context = `<template name="${info.name}">${info.description} ${GUIDANCE[p.template]}</template>`
       + (g?.text ? `\n<brand_guidelines source="${g.source === "link" ? g.url : g.name}">\n${g.text.slice(0, 15000)}\n</brand_guidelines>` : "");
     const contextImage = g?.image ? (await readFile(abs(g.image))).toString("base64") : undefined;
-    const out = await runAgent({ client: liveClient(), catalog, base, images, request, context, contextImage, log: (e) => job.log.push(e), preview: (plan) => storyboard({ plan, assets: urlsFor(assets), files, stock: STOCK }) });
+    const out = await runAgent({ client: liveClient(), catalog, base, images, request, context, contextImage, log: (e) => job.log.push(e), preview: (plan) => storyboard({ plan, assets: urlsFor(assets), files, stock: STOCK }), usage: spendClaude });
     // Compiled again from the project as it is now, so protected values are the person's latest ones.
     await record(compile(out.draft, p.plan!, catalog), true, out.note);
   } catch (e) {
@@ -378,7 +382,7 @@ app.post("/api/projects/:id/generate", async (q, r) => {
   } finally {
     job.finishedAt = now(); await touch(p);
     if (!job.error) renderAhead(p).catch(console.error);
-  }
+  } });
 });
 
 /* ---------- Design audit and export: render, then compare the video with the uploads ---------- */
@@ -403,7 +407,7 @@ async function renderAhead(p: Project) {
   try {
     if (!audioReady(p.plan)) {
       // Only a complete soundtrack is kept; if it can't be made now, the render waits for the person to ask.
-      const was = p.plan, next = await withAudio(was, (t) => console.log(`[${p.id}] ${t}`));
+      const was = p.plan, next = await tally((p.costs ??= []), () => withAudio(was, (t) => console.log(`[${p.id}] ${t}`)));
       if (!audioReady(next) || p.plan !== was) return;
       p.plan = next;
     }
@@ -468,7 +472,8 @@ app.post("/api/projects/:id/audio", async (q, r) => {
   if (busy(p)) throw new BadInput("Wait for the current job to finish.");
   const notes: string[] = [];
   dropAhead(p);
-  p.plan = await withAudio({ ...p.plan, audio: { ...p.plan.audio, music, voice } }, (t) => notes.push(t));
+  const asked = { ...p.plan, audio: { ...p.plan.audio, music, voice } };
+  p.plan = await tally((p.costs ??= []), () => withAudio(asked, (t) => notes.push(t)));
   await touch(p);
   renderAheadSoon(p, 1500);
   const failed = notes.find((n) => n.startsWith("No audio:"));
@@ -494,7 +499,7 @@ app.post("/api/projects/:id/render", async (q, r) => {
   if (busy(p)) throw new BadInput("Wait for the current job to finish.");
   clearTimeout(later.get(p.id)); later.delete(p.id);
   // Copy edited by hand since the audio was made gets its voiceover made again (cached lines come back at once).
-  if (!audioReady(p.plan)) { p.plan = await withAudio(p.plan, (t) => console.log(`[${p.id}] ${t}`)); await touch(p); }
+  if (!audioReady(p.plan)) { const was = p.plan; p.plan = await tally((p.costs ??= []), () => withAudio(was, (t) => console.log(`[${p.id}] ${t}`))); await touch(p); }
   const plan = checkPlan(p, p.plan);
   // A render of exactly this plan, made ahead or asked for earlier, is used as it is, finished or still running:
   // the audit shows its result, and export uses it once it has passed.

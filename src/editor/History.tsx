@@ -3,7 +3,8 @@ import { totalSeconds } from "../plan";
 import type { Home, Integration, ProjectView, Status, Summary } from "../state";
 import { template } from "../templates";
 import { Connect } from "./Connect";
-import { api, go, num, secs, when } from "./api";
+import { api, go, num, secs, usd, when } from "./api";
+import type { SpendPart } from "../state";
 
 const LABEL: Record<Status, string> = { draft: "Draft", generated: "Generated", audited: "Audited", exported: "Exported", published: "Published" };
 const inter = (m: Summary["metrics"]) => (m ? m.likes + m.comments + m.shares + m.saves : 0);
@@ -13,11 +14,46 @@ function DemoNote({ integration }: { integration: Integration }) {
   return <p className="demo">Performance numbers are sample data{integration.connected ? `, imported through the demo TikTok Business connection on ${when(integration.lastImport!)}` : ""}. A real connection would import them from TikTok.</p>;
 }
 
+const PART: Record<SpendPart, string> = { agent: "Writing the ad (Claude)", video: "Video clips", photos: "Photos", music: "Music", voice: "Voiceover", checks: "Listening checks" };
+function CostNote() {
+  return <p className="demo">AI cost is measured on every call (tokens, seconds of video, images, music) at published rates; reused work costs nothing. Your provider bills are the exact figure; hosting is not included.</p>;
+}
+/** What this video cost, by part, from each AI call it made. */
+function Costs({ p }: { p: ProjectView }) {
+  const list = p.costs ?? [];
+  if (!list.length) return null;
+  const total = list.reduce((n, s) => n + s.usd, 0);
+  const parts = (Object.keys(PART) as SpendPart[]).map((k) => {
+    const xs = list.filter((s) => s.part === k);
+    return { k, xs, usd: xs.reduce((n, s) => n + s.usd, 0) };
+  }).filter((x) => x.xs.length).sort((a, b) => b.usd - a.usd);
+  const amount = (xs: typeof list) => {
+    const by = new Map<string, number>();
+    for (const s of xs) by.set(s.unit, (by.get(s.unit) ?? 0) + s.amount);
+    return [...by].map(([u, n]) => u === "tokens" ? `${num(Math.round(n))} tokens` : u === "image" || u === "clip" ? `${n} ${u}${n === 1 ? "" : "s"}` : `${n.toFixed(0)}${u}`).join(", ");
+  };
+  return (
+    <section className="block">
+      <h3>What it cost</h3>
+      <div className="tiles small">
+        <div><span>AI cost</span><b>{usd(total)}</b></div>
+        <div><span>Per iteration</span><b>{p.iterations.length ? usd(total / p.iterations.length) : "–"}</b></div>
+        <div><span>AI calls</span><b>{list.length}</b></div>
+      </div>
+      <table className="costs"><tbody>{parts.map((x) => (
+        <tr key={x.k}><td><b>{PART[x.k]}</b><span>{amount(x.xs)} · {[...new Set(x.xs.map((s) => s.model))].join(", ")}</span></td><td>{usd(x.usd)}</td></tr>
+      ))}</tbody></table>
+      <CostNote />
+    </section>
+  );
+}
+
 export function History({ home, setIntegration, fail }: { home: Home | null; setIntegration: (i: Integration) => void; fail: (e: unknown) => void }) {
   if (!home) return <div className="page"><p className="note">Loading…</p></div>;
   const list = home.projects, pub = list.filter((p) => p.metrics);
   const views = pub.reduce((n, p) => n + p.metrics!.views, 0), ints = pub.reduce((n, p) => n + inter(p.metrics), 0);
   const gen = list.filter((p) => p.iterations).map((p) => p.generateSeconds + p.renderSeconds);
+  const costs = list.flatMap((p) => (p.cost == null ? [] : [p.cost]));
   return (
     <div className="page">
       <div className="intro row spread"><div><h2>History</h2><p>Every video you've generated, how long it took and how the published ones perform.</p></div>
@@ -28,16 +64,19 @@ export function History({ home, setIntegration, fail }: { home: Home | null; set
         <div><span>Views</span><b>{num(views)}</b></div><div><span>Interactions</span><b>{num(ints)}</b></div>
         <div><span>Engagement</span><b>{views ? `${((ints / views) * 100).toFixed(1)}%` : "–"}</b></div>
         <div><span>Average production time</span><b>{gen.length ? secs(gen.reduce((a, b) => a + b, 0) / gen.length) : "–"}</b></div>
+        <div><span>Average AI cost</span><b>{costs.length ? usd(costs.reduce((a, b) => a + b, 0) / costs.length) : "–"}</b></div>
       </div>
+      {costs.length > 0 && <CostNote />}
       {pub.length > 0 && <DemoNote integration={home.integration} />}
       {list.length ? <div className="table-wrap"><table className="history">
-        <thead><tr><th>Video</th><th>Status</th><th>Length</th><th>Production time</th><th>Iterations</th><th>Views</th><th>Interactions</th><th>Engagement</th><th>Updated</th></tr></thead>
+        <thead><tr><th>Video</th><th>Status</th><th>Length</th><th>Production time</th><th>AI cost</th><th>Iterations</th><th>Views</th><th>Interactions</th><th>Engagement</th><th>Updated</th></tr></thead>
         <tbody>{list.map((p) => (
           <tr key={p.id} tabIndex={0} onClick={() => go(`/history/${p.id}`)} onKeyDown={(e) => e.key === "Enter" && go(`/history/${p.id}`)}>
             <td><div className="vid">{p.thumb ? <img src={p.thumb} alt="" /> : <span className="ph" />}<div><b>{p.name}</b><span>{template(p.template).name}</span></div></div></td>
             <td><span className={`badge ${p.status}`}>{LABEL[p.status]}</span></td>
             <td>{p.videoSeconds ? `${p.videoSeconds.toFixed(1)}s` : "–"}</td>
             <td title={`Generating ${secs(p.generateSeconds)}, rendering and audit ${secs(p.renderSeconds)}`}>{secs(p.generateSeconds + p.renderSeconds)}</td>
+            <td>{usd(p.cost)}</td>
             <td>{p.iterations}</td>
             <td>{p.metrics ? num(p.metrics.views) : "–"}</td><td>{p.metrics ? num(inter(p.metrics)) : "–"}</td><td>{rate(p.metrics)}</td>
             <td>{when(p.updatedAt)}</td>
@@ -73,6 +112,7 @@ export function Detail({ p, fail, setProject }: { p: ProjectView; fail: (e: unkn
         <p className="note">Published {when(pub.publishedAt)} on {pub.platform}{pub.url ? <> · <a href={pub.url} target="_blank" rel="noopener noreferrer">open the post</a></> : null} · updated {when(m.updatedAt)}</p>
         <DemoNote integration={p.integration} />
       </section>}
+      <Costs p={p} />
       <section className="block">
         <h3>From first draft to final</h3>
         <div className="tiles small">

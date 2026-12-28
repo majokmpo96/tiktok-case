@@ -12,6 +12,7 @@ import { GoogleGenAI } from "@google/genai";
 import sharp from "sharp";
 import { H, W, type Plan, type Skin } from "../src/plan";
 import { abs, once } from "./media";
+import { spendImage, spendVideo } from "./costs";
 
 export const geminiKey = () => {
   const g = process.env.GEMINI_API_KEY?.trim() ?? "";
@@ -73,6 +74,7 @@ export async function generateOmniVideo(opts: {
     { timeout: 300_000 },
   );
   const videoPart = interaction.output_video;
+  if (videoPart?.data || videoPart?.uri) spendVideo("Story clip", "gemini-omni-1.2-flash", dur);
   if (videoPart?.data) return Buffer.from(videoPart.data, "base64");
   if (videoPart?.uri) {
     const parsedUri = new URL(videoPart.uri);
@@ -194,6 +196,7 @@ export async function callGemini(text: string, signal: AbortSignal, aspectRatio 
     const body: any = await r.json();
     const part = body.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data);
     if (!part) throw new PhotoFailed("Gemini returned no image.");
+    spendImage("Photo", model);
     return Buffer.from(part.inlineData.data, "base64");
   }
   throw new PhotoFailed(`${last}. Set GEMINI_IMAGE_MODEL to an image model your key can use.`);
@@ -265,7 +268,7 @@ export async function callVeo(text: string, signal: AbortSignal): Promise<Buffer
       if (r.status === 404) { last = `Model ${model} isn't available`; break; }
       if (r.status === 400 && parameters.durationSeconds) { const b = await r.clone().text(); if (/duration/i.test(b)) continue; }
       if (!r.ok) await refusal(r, "Veo");
-      op = await r.json(); break;
+      op = await r.json(); op.seconds = parameters.durationSeconds ?? 8; break;
     }
     if (!op) continue;
     if (!op.name && !op.done) throw new PhotoFailed("Veo didn't start the clip.");
@@ -282,6 +285,7 @@ export async function callVeo(text: string, signal: AbortSignal): Promise<Buffer
     if (!uri) throw new PhotoFailed(res?.raiMediaFilteredReasons?.length ? "Veo filtered the clip out." : "Veo returned no clip.");
     const v = await fetch(uri, { signal, headers: { "x-goog-api-key": geminiKey() } });
     if (!v.ok) await refusal(v, "Veo");
+    spendVideo("Story clip", model, op.seconds ?? 8);
     return Buffer.from(await v.arrayBuffer());
   }
   throw new PhotoFailed(`${last || "No Veo model is offered to this key"}. Set VEO_MODEL to a video model your key can use.`);

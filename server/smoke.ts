@@ -167,6 +167,11 @@ if (process.env.EXPECT_PHOTOS !== "0") {
   const done = await wait("the creator review audit", 420, async () => { const x = (await get(R)).versions.find((y: any) => y.id === rv); return (x.stage === "done" || x.stage === "error") && x; });
   assert.equal(done.stage, "done", done.error); assert.equal(done.report.status, "pass", JSON.stringify(done.report.findings));
   assert.ok(!done.report.checkpoints.some((k: any) => k.label === "Hook"), "the creator hook shows no screen to check");
+  // Every AI call the creator review made is on its bill: the agent, her filmed take and the b-roll at least.
+  const bill = (await get(R)).costs ?? [];
+  assert.ok(bill.some((x: any) => x.part === "agent") && bill.filter((x: any) => x.part === "video").length >= 2 && bill.every((x: any) => x.usd >= 0), "the costs record the agent and the filmed clips");
+  const home = await get("/api/home");
+  assert.ok(home.projects.find((x: any) => x.cost > 0), "History shows what the video cost");
   console.log("creator review filmed", filmed, "clips, audited", secs());
   // Gen Z shake is filmed: she props the phone up before she talks. The screens still pass the audit untouched.
   await send("PATCH", R, { effect: "genz-shake" });

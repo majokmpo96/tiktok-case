@@ -27,6 +27,8 @@ type Jpeg = string; // base64
 
 export async function runAgent(o: {
   client: Client; catalog: Catalog; base: Plan; images: Record<string, Jpeg>; request: string;
+  /** Called with each turn's model and token usage, to record what it cost. */
+  usage?: (model: string, usage: Anthropic.Beta.Messages.BetaUsage) => void;
   /** Template guidance and brand guidelines, as source material. */
   context?: string; contextImage?: Jpeg;
   /** Renders stills of a plan the lock already accepted. */
@@ -51,6 +53,7 @@ export async function runAgent(o: {
       model: MODEL, max_tokens: 16000, system: SYSTEM, tools, messages, thinking: { type: "adaptive" }, output_config: { effort: "medium" },
       cache_control: { type: "ephemeral" }, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
     });
+    if (r.usage) o.usage?.(r.model ?? MODEL, r.usage);
     if (r.stop_reason === "schema_enforcement_failed" && !resent) { resent = true; continue; }
     if (r.stop_reason === "refusal") throw new AgentFailed("The model declined this brief. Reword it and try again.");
     if (r.stop_reason !== "tool_use") {
