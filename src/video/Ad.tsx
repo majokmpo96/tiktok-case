@@ -14,7 +14,7 @@ import { PhotoBackdrop, TapRing } from "./Photo";
 import { Backdrop, StoryShot } from "./Story";
 import { PRELOAD, Soundtrack } from "./Sound";
 import { CreatorBroll, CreatorPip, CreatorShot, Propped } from "./Creator";
-import { creatorLine, spoken } from "../sound";
+import { creatorLine, spoken, takeAt, voicePieces } from "../sound";
 import { LockedScreen } from "./LockedScreen";
 
 export type AdProps = {
@@ -276,6 +276,7 @@ const sceneIndex = (p: AdProps, type: Scene["type"]) => scenes(p.plan).findIndex
 /** Frames into the hook before it is said: where she starts talking in her take, else the effect's lead. */
 const hookLead = (p: AdProps) => {
   const i = sceneIndex(p, "hook"), w = spoken(p.plan).find((l) => l.scene === i), own = w && creatorLine(p.plan, i, w.text);
+  for (const v of voicePieces(p.plan)) for (const l of v.lines) if (l.scene === i) return Math.max(0, Math.round((v.at + l.start - v.from) * FPS));
   return own?.lead != null ? Math.round(own.lead * FPS) : pauseOf(p.plan);
 };
 
@@ -319,7 +320,7 @@ const UseReward: React.FC<{ s: Scene & { type: "reward" }; p: AdProps }> = ({ s,
   const { reward, brand } = p.plan;
   const a = p.assets[s.assetId], c = p.plan.creator;
   if (c?.verdict) return <>
-    <CreatorShot files={p.files ?? "/files/"} file={c.verdict} from={c.verdictAt} />
+    <CreatorShot files={p.files ?? "/files/"} file={c.verdict} from={takeAt(p.plan, c.verdict, s.from / FPS) ?? c.verdictAt} />
     {reward.effect !== "none" && <Confetti t={t} mode={reward.effect} colors={[brand.primary, "#FFFFFF", "#FFC93C"]} />}
     <LockedScreen a={a} rect={rewardRect(a, t, "in-use", null, true)} time={s.trimStart} frozen layout="in-use" />
     <Chip text={reward.text} t={t} size={fit(reward.text, 74, 56)} bg={brand.primary} top={140} />

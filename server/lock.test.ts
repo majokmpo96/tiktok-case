@@ -228,3 +228,48 @@ test("her take is split into lines by their words, even when she pauses inside a
   // A pause inside the first line, and the second line itself broken in two.
   assert.deepEqual(toLines([[0, 2], [2.9, 4], [4.6, 5.3], [6.1, 6.9]], [9, 5]), [[0, 4], [4.6, 6.9]]);
 });
+
+test("her voice plays whole from her takes, and the screens change where she says each line", async () => {
+  const { fitVoice } = await import("./creator");
+  const { takeAt, ttsWanted, voicePieces } = await import("../src/sound");
+  const { placeLines: place } = await import("../src/video/Sound");
+  const { scenes } = await import("../src/timeline");
+  // The review from the log: 4 steps, filmed as two takes.
+  const L = ["how fast can i book an uber? timer's on", "saved places, one tap", "price first. going uberx", "front entrance, got it", "now jane can follow my trip", "ok, that was easy", "see your price before you request"];
+  const steps = [0, 1, 2, 3].map((i) => ({ ...base.steps[0], id: `s${i}`, caption: L[i + 1], duration: 3 }));
+  const plan = planSchema.parse({ ...base, template: "in-use", seconds: 20, hook: { text: L[0], duration: 3 }, steps,
+    reward: { ...base.reward, text: L[5], subtext: "", duration: 3 }, cta: { ...base.cta, text: L[6], duration: 3 } });
+  const types = scenes(plan).map((x) => x.type);
+  const line = (i: number, a: number, b: number) => ({ scene: i, text: L[i], type: types[i], a, b });
+  const takes = [
+    { file: "photos/creator-take1-a.mp4", voice: "audio/voice-creator-a.wav", length: 13.5, ok: true, lines: [line(0, 1.38, 3.62), line(1, 4.44, 7.95), line(2, 9.78, 11.15), line(3, 11.88, 13.04)] },
+    { file: "photos/creator-take2-b.mp4", voice: "audio/voice-creator-b.wav", length: 9, ok: true, lines: [line(4, 0, 2.14), line(5, 3.52, 5.02), line(6, 6.12, 8.05)] },
+  ];
+  const out = fitVoice(takes, { ...plan, creator: { ...plan.creator, hook: takes[0].file, verdict: takes[1].file } });
+  const pieces = out.creator.voice;
+  // Over 20 seconds as filmed: only silences before lines shown over app screens are shortened, never words.
+  for (const v of pieces) for (const l of v.lines) {
+    const t = takes.find((x) => x.file === v.take)!.lines.find((x) => x.scene === l.scene)!;
+    assert.ok(t.a >= v.from - 1e-6 && t.b <= v.from + v.seconds + 1e-6, `“${l.text}” is heard whole`);
+  }
+  assert.equal(pieces[0].at, 0); assert.equal(pieces[0].from, 0, "take 1 plays from its start, with the hook shot");
+  const secs = totalSeconds(out);
+  assert.ok(secs >= 15 && secs <= 20.05, `the video runs ${secs}s`);
+  const sc = scenes(out);
+  // Where each line is heard on the video's timeline, from the stretches of her voice.
+  for (const v of pieces) for (const l of v.lines) if (l.scene > 0) {
+    const t = v.at + l.start - v.from, start = sc[l.scene].from / FPS;
+    // Lines 1.8 s apart can't each have a 2.4 s screen, so in this take a screen may come up to 1.2 s after her line starts.
+    assert.ok(Math.abs(start - (t - (types[l.scene] === "reward" ? 0.35 : 0.12))) < 1.2, `scene ${l.scene} starts by its line (${start.toFixed(2)} vs ${t.toFixed(2)})`);
+  }
+  // Her lips: the payoff shows take 2 at the very point its voice is playing.
+  const r = sc[5].from / FPS, shown = takeAt(out, takes[1].file, r)!, v = pieces.find((x) => x.take === takes[1].file && r >= x.at - 0.01 && r < x.at + x.seconds)!;
+  assert.ok(Math.abs(shown - (v.from + r - v.at)) < 1e-6);
+  assert.equal(voicePieces(out).length, pieces.length);
+  assert.deepEqual(ttsWanted(out), [], "no stand-in voice for lines she said");
+  assert.deepEqual(place(out), [], "no line is cut out and placed on its own");
+  // An edited caption: that stretch of her voice stops, and the stand-in reads its lines.
+  const edited = structuredClone(out); edited.steps[1].caption = "prices up front";
+  assert.ok(voicePieces(edited).length < pieces.length);
+  assert.ok(ttsWanted(edited).some((l) => l.text === "prices up front"));
+});

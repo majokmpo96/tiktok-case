@@ -4,7 +4,7 @@ import React from "react";
 import { Audio, Sequence, interpolate } from "remotion";
 import { FPS, pauseOf, type Plan } from "../plan";
 import { LIP_SYNC } from "./Creator";
-import { creatorLine, madeFor, musicOf, spoken, ttsVoiceOf } from "../sound";
+import { creatorLine, madeFor, musicOf, spoken, ttsVoiceOf, voiced, voicePieces } from "../sound";
 import { scenes, totalFrames } from "../timeline";
 
 /** Frames of media loaded ahead of time in the preview. */
@@ -21,7 +21,8 @@ export function placeLines(plan: Plan) {
   const all = scenes(plan), total = totalFrames(plan), stock = ttsVoiceOf(plan);
   // Each scene's line: the creator's own take when there is one for its current text, else the stock voice's clip.
   const said = spoken(plan).flatMap((w) => {
-    if (!all[w.scene]) return [];
+    // Lines in her takes play with the take itself, below.
+    if (!all[w.scene] || voiced(plan, w.scene, w.text)) return [];
     const own = creatorLine(plan, w.scene, w.text);
     if (own) return [{ ...own, own: true }];
     const made = stock ? plan.audio.lines.find((l) => l.scene === w.scene && l.text === w.text && madeFor(l.file) === stock) : null;
@@ -39,7 +40,9 @@ export function placeLines(plan: Plan) {
 export function Soundtrack({ plan, files }: { plan: Plan; files: string }) {
   const total = totalFrames(plan), mood = musicOf(plan);
   const lines = placeLines(plan);
-  const talk = lines;
+  // Her takes, each played whole from its own sound, where it sits in the video.
+  const takes = voicePieces(plan).map((v, i) => ({ ...v, key: `take-${i}`, start: Math.round(v.at * FPS), frames: Math.max(1, Math.min(total - Math.round(v.at * FPS), Math.ceil(v.seconds * FPS))) }));
+  const talk = [...lines, ...takes.map((v) => ({ from: v.start, end: v.start + v.frames }))];
   const duck = (f: number) => {
     let d = 0;
     for (const l of talk) {
@@ -57,6 +60,9 @@ export function Soundtrack({ plan, files }: { plan: Plan; files: string }) {
     }} />}
     {/* Each line is loaded a second and a half before it plays: in the preview, a line fetched only when it starts
         would come in late and out of step with her lips. */}
+    {takes.map((v) => <Sequence key={v.key} from={v.start} durationInFrames={v.frames} premountFor={PRELOAD}>
+      <Audio src={files + v.file} trimBefore={Math.round(v.from * FPS)} volume={1} pauseWhenBuffering acceptableTimeShiftInSeconds={LIP_SYNC} />
+    </Sequence>)}
     {lines.map((l) => <Sequence key={l.scene} from={l.from} durationInFrames={l.frames} premountFor={PRELOAD}>
       <Audio src={files + l.file} playbackRate={l.rate} volume={1} {...(l.own ? { pauseWhenBuffering: true, acceptableTimeShiftInSeconds: LIP_SYNC } : {})} />
     </Sequence>)}

@@ -30,10 +30,13 @@ export type Audio = z.infer<typeof audioSchema>;
 export const NO_AUDIO: Audio = { music: "auto", voice: "auto", bed: null, lines: [] };
 
 /**
- * Creator review: one take of an AI-generated creator saying the whole script, made on the server, plus room b-roll.
- * Their phone never faces the camera, so no app UI is ever generated. The hook shows the take from its start, the
- * payoff shows it from `verdictAt`, and `lines` are her own spoken lines cut from the take, each checked by
- * transcription: the voiceover is her voice. `lead` is where a line starts in its scene, to keep her lips in sync.
+ * Creator review: takes of an AI-generated creator saying the whole script, made on the server, plus room b-roll.
+ * Their phone never faces the camera, so no app UI is ever generated.
+ * `voice` is her voice as it plays: each take whole, from its own sound, placed on the video's timeline (`at`, from
+ * `from` seconds into the take). The screens change over it; it is never cut into lines, so no word, level or lip
+ * movement is lost. Only a long silence between two lines may be shortened while an app screen is on. The hook shows
+ * take 1 from its start and the payoff shows its take at the same moment as the voice, so her lips always match.
+ * `lines` are single cut lines from older reviews, still played for those.
  */
 const clip = z.string().regex(/^photos\/[\w-]+\.mp4$/).nullable();
 export const creatorSchema = z.strictObject({
@@ -44,6 +47,13 @@ export const creatorSchema = z.strictObject({
     scene: z.number().int().min(0).max(20), text: z.string().max(80),
     file: z.string().regex(/^audio\/voice-creator-[\w-]+\.wav$/), seconds: z.number().min(0).max(20), lead: z.number().min(0).max(8).nullable(),
   })).max(10).default([]),
+  voice: z.array(z.strictObject({
+    take: z.string().regex(/^photos\/[\w-]+\.mp4$/),
+    file: z.string().regex(/^audio\/voice-creator-[\w-]+\.wav$/),
+    at: z.number().min(0).max(30), from: z.number().min(0).max(20), seconds: z.number().min(0).max(20),
+    /** The lines said in this stretch, with where each starts in the take. */
+    lines: z.array(z.strictObject({ scene: z.number().int().min(0).max(20), text: z.string().max(80), start: z.number().min(0).max(20) })).max(10),
+  })).max(12).default([]),
 });
 export type Creator = z.infer<typeof creatorSchema>;
 /** Who appears in a creator review and where: written by the agent from the brief and screens, checked by code. */
@@ -53,7 +63,7 @@ export const castSchema = z.strictObject({
   place: z.string().trim().min(1).max(100),
 });
 export type Cast = z.infer<typeof castSchema>;
-export const NO_CREATOR: Creator = { hook: null, verdict: null, broll: null, face: null, verdictAt: 0, lines: [] };
+export const NO_CREATOR: Creator = { hook: null, verdict: null, broll: null, face: null, verdictAt: 0, lines: [], voice: [] };
 
 /** Creator review only: a trend effect on the creator's shots. The app screens never take part. */
 export const EFFECTS = ["none", "millennial-pause", "genz-shake"] as const;

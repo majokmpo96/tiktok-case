@@ -46,14 +46,17 @@ function takeClip(lines: string[], lead: number) {
   execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", `testsrc2=s=720x1280:r=24:d=${dur}`, "-f", "lavfi", "-i", `aevalsrc=0.5*(${expr}):s=24000:d=${dur}`, "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", f]);
   return readFileSync(f).toString("base64");
 }
-/** The tone in a WAV line (48 kHz mono 16-bit), from its zero crossings while loud. */
-function toneOf(b64: string) {
+/** The tones in a WAV (48 kHz mono 16-bit), one per loud stretch, from their zero crossings: a whole take has several. */
+function tonesOf(b64: string) {
   const buf = Buffer.from(b64, "base64"), at = buf.indexOf("data") + 8, rate = buf.readUInt32LE(24);
   const x: number[] = []; for (let i = at; i + 1 < buf.length; i += 2) x.push(buf.readInt16LE(i));
   const loud = x.map((v, i) => (Math.abs(v) > 2000 ? i : -1)).filter((i) => i >= 0);
-  if (!loud.length) return 0;
-  let n = 0; for (let i = loud[0] + 1; i <= loud[loud.length - 1]; i++) if ((x[i - 1] < 0) !== (x[i] < 0)) n++;
-  return n / 2 / ((loud[loud.length - 1] - loud[0]) / rate);
+  const runs: [number, number][] = [];
+  for (const i of loud) { const r = runs[runs.length - 1]; if (r && i - r[1] < rate * 0.2) r[1] = i; else runs.push([i, i]); }
+  return runs.filter(([a, b]) => b - a > rate * 0.1).map(([a, b]) => {
+    let n = 0; for (let i = a + 1; i <= b; i++) if ((x[i - 1] < 0) !== (x[i] < 0)) n++;
+    return n / 2 / ((b - a) / rate);
+  });
 }
 let photos = 0, voiced = 0, scored = 0;
 const gemini = http.createServer((q, r) => { let body = ""; q.on("data", (c) => (body += c)).on("end", () => {
@@ -71,8 +74,8 @@ const gemini = http.createServer((q, r) => { let body = ""; q.on("data", (c) => 
     return;
   }
   if (/Transcribe the speech/.test(body)) {
-    const hz = toneOf(JSON.parse(body).contents[0].parts[1].inlineData.data), near = tones.find((t) => Math.abs(t.hz - hz) < 20);
-    r.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: `CLEAN\n${near?.text ?? ""}` }] } }] })); return;
+    const said = tonesOf(JSON.parse(body).contents[0].parts[1].inlineData.data).map((hz) => tones.find((t) => Math.abs(t.hz - hz) < 20)?.text ?? "").join(" ");
+    r.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: `CLEAN\n${said}` }] } }] })); return;
   }
   if (/Is a phone, smartphone or camera visible/.test(body)) { r.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: "NO PHONE" }] } }] })); return; }
   if (/Is there any singing/.test(body)) { r.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: "NO VOICE" }] } }] })); return; }
@@ -145,7 +148,7 @@ assert.equal(row.status, "published"); assert.ok(row.videoSeconds >= 15 && row.r
 console.log("published and listed", secs());
 
 if (process.env.EXPECT_PHOTOS !== "0") {
-  // Creator review: one take of the creator saying every line, cut into her own voice lines; the steps keep the real screens.
+  // Creator review: takes of the creator saying every line, played whole as her voice; the steps keep the real screens.
   calls = 0;
   const { id: rid } = await send("POST", "/api/projects", { template: "in-use", sample: true });
   const R = `/api/projects/${rid}`;
@@ -156,11 +159,16 @@ if (process.env.EXPECT_PHOTOS !== "0") {
   const c = g.plan.creator;
   assert.ok(c.hook && c.verdict && c.broll && c.face, JSON.stringify(g.job.log));
   assert.equal(g.plan.effect, "millennial-pause"); assert.ok(paused, "the hook was filmed with the silent beat");
-  assert.ok(g.plan.hook.duration >= 3, `the hook has a second more for the pause (${g.plan.hook.duration})`);
-  assert.equal(c.lines.length, g.plan.steps.length + 3, `every line is in her own voice: ${JSON.stringify(g.job.log)}`);
-  assert.ok(c.lines.every((l: any, i: number) => l.scene === i && /^audio\/voice-creator-/.test(l.file)));
+  const heard = c.voice.flatMap((v: any) => v.lines);
+  assert.equal(c.lines.length, 0, "her voice is never cut into lines");
+  assert.deepEqual(heard.map((l: any) => l.scene), [...Array(g.plan.steps.length + 3).keys()], `every line is in her own voice: ${JSON.stringify(g.job.log)}`);
+  assert.ok(c.voice.every((v: any) => /^audio\/voice-creator-/.test(v.file) && /^photos\/creator-take/.test(v.take)));
+  assert.equal(c.voice[0].at, 0); assert.equal(c.voice[0].from, 0, "take 1 plays from its start, in step with the hook shot");
   assert.equal(g.plan.audio.lines.length, 0, "no stock voice is needed");
-  assert.ok(c.lines[0].lead > 1, `her hook starts after the pause (${c.lines[0].lead})`);
+  assert.ok(heard[0].start > 1, `her hook starts after the pause (${heard[0].start})`);
+  assert.ok(g.plan.hook.duration >= heard[0].start + 0.5, `the hook holds the pause and her line (${g.plan.hook.duration})`);
+  const second = heard[1].start - c.voice[0].from + c.voice[0].at;
+  assert.ok(Math.abs(g.plan.hook.duration - (second - 0.12)) < 0.1, `the first step comes in as she starts its line (${g.plan.hook.duration} vs ${second})`);
   // The finished plan starts rendering ahead on its own; the audit picks that render up instead of starting another.
   const pre = await wait("a render ahead", 30, async () => (await get(R)).versions.find((x: any) => x.ahead));
   const { id: rv, reused } = await send("POST", `${R}/render`, { purpose: "audit" });
@@ -180,7 +188,7 @@ if (process.env.EXPECT_PHOTOS !== "0") {
   await send("POST", `${R}/generate`, {});
   const g2 = await wait("the propped-up creator review", 300, async () => { const x = await get(R); return x.job?.finishedAt && x.job.startedAt !== g.job.startedAt && x; });
   assert.equal(g2.job.error, undefined, g2.job.error); assert.ok(propped, "the take opens with the phone being propped up");
-  const own2 = g2.plan.creator.lines.length, said2 = g2.plan.steps.length + 3;
+  const own2 = g2.plan.creator.voice.flatMap((v: any) => v.lines).length, said2 = g2.plan.steps.length + 3;
   assert.equal(own2, said2, `with the Gen Z shake too, every line is in her own voice (${own2} of ${said2})`);
   const { id: rs } = await send("POST", `${R}/render`, { purpose: "audit" });
   const { id: re, reused: again } = await send("POST", `${R}/render`, { purpose: "export" });

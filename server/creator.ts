@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
-import { H, W, pauseOf, planSchema, type Cast, type Plan } from "../src/plan";
+import { H, W, pauseOf, planSchema, totalSeconds, type Cast, type Plan } from "../src/plan";
 import { spoken } from "../src/sound";
 import { scenes } from "../src/timeline";
 import { evenOut, genai } from "./audio";
@@ -155,24 +155,38 @@ export function toLines(parts: [number, number][], words: number[]): [number, nu
 }
 
 /** The same words in the same order, ignoring case and punctuation; at most two filler words around them. */
-export function saysLine(said: string, line: string) {
-  // Spelling is not a different word: "timer's" and "timers", "ok" and "okay", "UberX" and "Uber X" all match.
-  // Every word of the line must still be said, in order, with no other word, number or price in its place.
-  const alias: Record<string, string> = { okay: "ok", alright: "allright", gonna: "goingto" };
-  const words = (s: string) => (s.toLowerCase().replace(/[$€£]/g, " ").replace(/['’]/g, "").match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => alias[w] ?? w);
-  const want = words(line), got = words(said);
-  if (!want.length || got.length > want.length + 2) return false;
+// Spelling is not a different word: "timer's" and "timers", "ok" and "okay", "UberX" and "Uber X" all match.
+const ALIAS: Record<string, string> = { okay: "ok", alright: "allright", gonna: "goingto" };
+const wordsOf = (s: string) => (s.toLowerCase().replace(/[$€£]/g, " ").replace(/['’]/g, "").match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => ALIAS[w] ?? w);
+/** How many of `want`'s words are heard, in order; filler words in between are skipped. */
+function heardInOrder(got: string[], want: string[]) {
   let i = 0;
   for (let j = 0; j < got.length && i < want.length; j++) {
     if (got[j] === want[i]) i++;
     else if (j + 1 < got.length && got[j] + got[j + 1] === want[i]) { i++; j++; }
     else if (i + 1 < want.length && want[i] + want[i + 1] === got[j]) i += 2;
   }
-  return i === want.length;
+  return i;
+}
+/** Every word of the line said, in order, with no other word, number or price in its place. */
+export function saysLine(said: string, line: string) {
+  const want = wordsOf(line), got = wordsOf(said);
+  if (!want.length || got.length > want.length + 2) return false;
+  return heardInOrder(got, want) === want.length;
+}
+/**
+ * A whole take says the script: nearly every word in order (a transcription can miss a word), every number and price
+ * exactly as written, and nothing much added.
+ */
+export function saysScript(said: string, script: string) {
+  const want = wordsOf(script), got = wordsOf(said), nums = (w: string[]) => w.filter((x) => /\d/.test(x)).join(" ");
+  if (!want.length || got.length > want.length * 1.25 + 3 || nums(got) !== nums(want)) return false;
+  return heardInOrder(got, want) >= Math.ceil(want.length * 0.85);
 }
 
 type Line = { scene: number; text: string; type: string };
-type Cut = Line & { file: string; seconds: number; start: number; take: string };
+/** A filmed take: where each of its lines is said (seconds into the take), and whether its words were heard as written. */
+type Took = { file: string; voice: string; length: number; ok: boolean; lines: (Line & { a: number; b: number })[] };
 const opening = (effect: string, c: Cast) => {
   const w = words(c);
   return ({
@@ -182,7 +196,7 @@ const opening = (effect: string, c: Cast) => {
     "genz-shake": `A locked-off shot from a camera resting still on a shelf. The video opens as ${w.s} steps back from the camera into frame, about a metre away, and faces the lens.`,
   } as Record<string, string>)[effect] ?? "";
 };
-const WORDS_PER_SECOND = 2.7, GAP = 0.8;
+const WORDS_PER_SECOND = 2.7, GAP = 0.55;
 const estimate = (lines: Line[], lead: number) => lead + lines.reduce((n, l) => n + l.text.split(/\s+/).length / WORDS_PER_SECOND, 0) + GAP * (lines.length - 1) + 0.8;
 
 /** Lines split into takes of up to 15 seconds, in order. */
@@ -195,66 +209,154 @@ function takesOf(lines: Line[], lead: number): Line[][] {
   return out;
 }
 
+/** Lines spread over the speech in proportion to their words, when the pauses alone can't tell them apart. */
+function byWords(found: [number, number][], words: number[], lead: number, length: number): [number, number][] {
+  const a = found.length ? found[0][0] : lead + 0.2, b = found.length ? found[found.length - 1][1] : Math.max(a + 1, length - 0.3);
+  const all = words.reduce((x, y) => x + y, 0) || 1;
+  let at = a;
+  return words.map((w) => { const len = ((b - a) * w) / all, out: [number, number] = [at, at + len]; at += len; return out; });
+}
+
 /**
- * Films one take of her saying `lines` in order with a pause between them, splits it at the pauses, and keeps each
- * line she says word for word with nothing else on the sound. Tries the take once more if it can't be split.
+ * Films one take of her saying `lines` in order, finds where each line is said, and evens out her voice over the
+ * whole take. Her voice is then played whole: it is never cut into lines. The take's words are checked once.
  */
-async function take(n: number, lines: Line[], plan: Plan, image: Buffer | null, signal: AbortSignal): Promise<{ file: string; cuts: Cut[] }> {
+async function take(n: number, lines: Line[], plan: Plan, image: Buffer | null, signal: AbortSignal): Promise<Took> {
   const lead = n === 0 ? pauseOf(plan) / 30 : 0;
   const script = lines.map((l, i) => `${i + 1}. "${l.text}"`).join(" ");
   const happy = lines.findIndex((l) => l.type === "reward");
-  let file = "";
+  const counts = lines.map((l) => l.text.split(/\s+/).length);
   for (const attempt of [0, 1]) {
     const c = castOf(plan), w = words(c);
     const who = image ? `The same ${w.n} from the image, same place, clothes and voice, keeps talking to the camera, ${plan.effect === "genz-shake" ? "which rests still on the shelf" : `filming ${w.o}self at arm's length`}.` : `${c.person}, in ${c.place}. ${opening(plan.effect, c) || opening("none", c)}`;
-    const prompt = `${who} ${w.S} talks to ${w.p} followers about an app ${w.s} just tried, saying exactly these lines in this order and nothing else, clearly and naturally in English, with a clear pause of about one second between lines: ${script}.`
-      + (happy >= 0 ? ` When ${w.s} says line ${happy + 1} ${w.s} lights up, genuinely surprised and happy.` : "") + ` ${rules(c)}${attempt ? " Pause clearly between lines." : ""}`;
-    file = await film(`take${n + 1}`, prompt, Math.min(15, Math.ceil(estimate(lines, lead))), image, true, signal);
+    const prompt = `${who} ${w.S} talks to ${w.p} followers about an app ${w.s} just tried, saying exactly these lines in this order and nothing else, clearly and naturally in English, with a short natural pause between lines: ${script}.`
+      + (happy >= 0 ? ` When ${w.s} says line ${happy + 1} ${w.s} lights up, genuinely surprised and happy.` : "") + ` ${rules(c)}`;
+    const file = await film(`take${n + 1}`, prompt, Math.min(15, Math.ceil(estimate(lines, lead))), image, true, signal);
     // The shot is her phone's own camera, so a take where a phone shows up is never used: filmed again once, then refused.
     if (await phoneInFrame(file, signal)) {
       if (!attempt) { console.log(`Take ${n + 1} shows a phone in frame; filming it again`); continue; }
       throw new CreatorFailed("Both takes showed a phone in frame, so neither is used.");
     }
     const length = Number((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", abs(file)])).stdout.trim()) || 0;
-    const { stderr } = await run("ffmpeg", ["-hide_banner", "-nostats", "-i", abs(file), "-vn", "-af", "silencedetect=noise=-32dB:d=0.35", "-f", "null", "-"], { maxBuffer: 1 << 22 });
+    const { stderr } = await run("ffmpeg", ["-hide_banner", "-nostats", "-i", abs(file), "-vn", "-af", "silencedetect=noise=-32dB:d=0.3", "-f", "null", "-"], { maxBuffer: 1 << 22 });
     // The first part of a take with an effect is the pause or the phone being set down: no line starts before it.
-    const parts = toLines(speechParts(stderr, length).filter(([, b]) => b > lead + 0.2), lines.map((l) => l.text.split(/\s+/).length));
-    if (!parts) continue;
-    // Her voice is evened out over the whole take at once (short lines can't be measured alone), with a compressor so
-    // every line sits clearly in front of the music; the lines are cut from that.
-    const voice = `audio/voice-creator-${hash("take-v2", file)}.wav`;
-    await once(voice, (tmp) => run("ffmpeg", ["-y", "-loglevel", "error", "-i", abs(file), "-vn",
+    const found = speechParts(stderr, length).filter(([, b]) => b > lead + 0.2);
+    const parts = toLines(found, counts) ?? byWords(found, counts, lead, length);
+    // Her voice over the whole take: a gentle compressor, then set to the same level as every other voice line.
+    const raw = `audio/voice-creator-${hash("take-v2", file)}.wav`;
+    await once(raw, (tmp) => run("ffmpeg", ["-y", "-loglevel", "error", "-i", abs(file), "-vn",
       "-af", "highpass=f=80,acompressor=threshold=-26dB:ratio=3.5:attack=4:release=90:makeup=5,loudnorm=I=-14:TP=-1.2:LRA=7", "-ar", "48000", "-ac", "1", "-f", "wav", tmp]));
+    const voice = `audio/voice-creator-${hash("take-v3", file)}.wav`;
+    await once(voice, (tmp) => evenOut(abs(raw), tmp));
     console.log(`Take ${n + 1}: ${lines.map((l, i) => `“${l.text}” ${parts[i][0].toFixed(2)}–${parts[i][1].toFixed(2)}s`).join(", ")}`);
-    const cuts = await Promise.all(lines.map(async (l, i) => {
-      // A little room on both sides: quiet first and last sounds ("…paperwork") fall under the silence threshold.
-      const [a, b] = parts[i], start = Math.max(0, a - 0.08, i ? parts[i - 1][1] + 0.03 : 0), end = Math.min(length, b + 0.3, i + 1 < parts.length ? parts[i + 1][0] - 0.05 : length);
-      const out = `audio/voice-creator-${hash("t4", file, String(i), l.text, start.toFixed(3), end.toFixed(3))}.wav`;
-      await once(out, async (tmp) => {
-        const cut = `${tmp}.cut.wav`;
-        await run("ffmpeg", ["-y", "-loglevel", "error", "-ss", start.toFixed(3), "-to", end.toFixed(3), "-i", abs(voice), "-f", "wav", cut]);
-        await evenOut(cut, tmp).finally(() => rm(cut, { force: true }));
-      });
-      const h = await heard(abs(out), signal);
-      if (h.clean && saysLine(h.said, l.text)) return { ...l, file: out, seconds: end - start, start, take: file };
-      console.log(`Take ${n + 1}: “${l.text}” not used: heard “${h.said}”${h.clean ? "" : ", with other sound"}`);
-      return null;
-    }));
-    return { file, cuts: cuts.filter((c): c is Cut => !!c) };
+    let h = await heard(abs(voice), signal);
+    if (!h.said) h = await heard(abs(voice), signal);
+    const ok = saysScript(h.said, lines.map((l) => l.text).join(" "));
+    if (!ok) console.log(`Take ${n + 1} is not used for her voice: heard “${h.said}”`);
+    else if (!h.clean) console.log(`Take ${n + 1}: some other sound was heard under her voice`);
+    return { file, voice: voice, length, ok, lines: lines.map((l, i) => ({ ...l, a: parts[i][0], b: parts[i][1] })) };
   }
-  return { file, cuts: [] };
+  throw new CreatorFailed("The creator take couldn't be made.");
+}
+
+const r3 = (x: number) => Math.round(x * 1000) / 1000;
+type Piece = Plan["creator"]["voice"][number];
+/**
+ * Her takes on the video's timeline, one after the other, each played whole. If her voice runs longer than the
+ * chosen length, the longest silences between her lines are shortened, at a change of scene: never a word, and the
+ * shot of her face always shows the take at the moment its voice is playing. Returns where each line is heard, which the scenes are then timed to.
+ */
+type Heard = { scene: number; t: number; e: number; piece: number; first: boolean };
+export function placeVoice(takes: Took[], plan: Plan, extra = 0): { pieces: Piece[]; heardAt: Heard[] } {
+  const types = scenes(plan).map((x) => x.type);
+  const span = (t: Took, i: number) => {
+    const from = i === 0 ? 0 : Math.max(0, t.lines[0].a - 0.12);
+    return { from, end: Math.min(t.length, t.lines[t.lines.length - 1].b + 0.35) };
+  };
+  const long = takes.reduce((n, t, i) => { const x = span(t, i); return n + x.end - x.from + 0.15; }, 0);
+  let over = long - (plan.seconds - 0.7) + extra;
+  const cuts = new Set<string>();
+  const gaps = takes.flatMap((t, i) => t.lines.map((l, j) => ({ key: `${i}:${j}`, gap: j ? l.a - t.lines[j - 1].b : 0, type: types[l.scene] })))
+    .filter((g) => g.gap > 0.6 && g.type !== "hook").sort((x, y) => y.gap - x.gap);
+  for (const g of gaps) if (over > 0) { cuts.add(g.key); over -= g.gap - 0.45; }
+  const pieces: Piece[] = [], heardAt: Heard[] = [];
+  let at = 0;
+  takes.forEach((t, i) => {
+    const { from, end } = span(t, i);
+    let segFrom = from, segAt = at, said: Piece["lines"] = [];
+    const close = (to: number) => { if (t.ok && said.length) pieces.push({ take: t.file, file: t.voice, at: r3(segAt), from: r3(segFrom), seconds: r3(to - segFrom), lines: said }); };
+    t.lines.forEach((l, j) => {
+      if (cuts.has(`${i}:${j}`)) {
+        const stop = t.lines[j - 1].b + 0.2;
+        close(stop);
+        segAt += stop - segFrom; segFrom = l.a - 0.25; said = [];
+      }
+      const when = segAt + l.a - segFrom;
+      heardAt.push({ scene: l.scene, t: when, e: when + l.b - l.a, piece: pieces.length, first: !t.ok || !said.length });
+      said.push({ scene: l.scene, text: l.text, start: r3(l.a) });
+    });
+    close(end);
+    at = segAt + end - segFrom + 0.15;
+  });
+  return { pieces, heardAt };
+}
+
+/** Her voice placed and the scenes timed to it, within 20 seconds where shorter silences allow. */
+export function fitVoice(takes: Took[], plan: Plan): Plan {
+  // First with screens waiting for the next take where they are too short to read; if that runs past 20 seconds,
+  // her voice runs on over the next screen instead.
+  let out = plan;
+  for (const wait of [true, false]) {
+    let extra = 0;
+    for (let i = 0; i < 4; i++) {
+      const { pieces, heardAt } = placeVoice(takes, plan, extra);
+      out = retime({ ...plan, creator: { ...plan.creator, voice: pieces } }, heardAt, wait);
+      const secs = totalSeconds(out);
+      if (secs <= 20.05) return out;
+      extra += secs - 20 + 0.05;
+    }
+  }
+  return out;
+}
+
+/**
+ * Scenes timed to her voice: each starts just before its line is heard (her face a beat earlier for the payoff).
+ * A screen too short to read waits: if the next line starts a stretch of her voice, that stretch and all after it
+ * start later, in a silence over an app screen. Inside a stretch her voice runs on over the next screen.
+ */
+export function retime(plan: Plan, heardList: Heard[], wait = true): Plan {
+  const p = structuredClone(plan), all = scenes(plan), n = p.steps.length, heardAt = heardList.map((h) => ({ ...h }));
+  const lim = { hook: [2, 6], step: [2.4, 6], reward: [2, 5], cta: [2, 5] } as const;
+  const get = (k: number) => (k === 0 ? p.hook.duration : k <= n ? p.steps[k - 1].duration : k === n + 1 ? p.reward.duration : p.cta.duration);
+  const set = (k: number, v: number) => { if (k === 0) p.hook.duration = v; else if (k <= n) p.steps[k - 1].duration = v; else if (k === n + 1) p.reward.duration = v; else p.cta.duration = v; };
+  const startOf = (k: number) => { const h = heardAt.find((x) => x.scene === k); return h ? h.t - (all[k].type === "reward" ? 0.35 : 0.12) : null; };
+  const d: number[] = [];
+  let at = 0;
+  for (let k = 0; k < all.length; k++) {
+    const [lo, hi] = lim[all[k].type], h = heardAt.find((x) => x.scene === k);
+    let next = k + 1 < all.length ? startOf(k + 1) : null;
+    const nh = heardAt.findIndex((x) => x.scene === k + 1);
+    if (wait && next != null && next - at < lo && nh >= 0 && heardAt[nh].first) {
+      const wait = lo - (next - at);
+      for (const x of heardAt.slice(nh)) { x.t += wait; x.e += wait; }
+      p.creator.voice.forEach((v, i) => { if (i >= heardAt[nh].piece) v.at = r3(v.at + wait); });
+      next += wait;
+    }
+    const want = k === all.length - 1 ? (h ? h.e + 0.8 - at : get(k)) : next != null ? next - at : get(k);
+    d.push(Math.round(Math.min(hi, Math.max(lo, want)) * 10) / 10); at += d[k];
+  }
+  // At least the chosen length where the end card can hold it, and never under 15 seconds.
+  let total = d.reduce((x, y) => x + y, 0);
+  for (const [k, goal] of [[all.length - 1, plan.seconds], ...[...all.keys()].reverse().map((k) => [k, 15])] as [number, number][]) {
+    if (total >= goal - 0.05) continue;
+    const add = Math.min(lim[all[k].type][1] - d[k], goal - total);
+    if (add > 0) { d[k] = Math.round((d[k] + add) * 10) / 10; total = d.reduce((x, y) => x + y, 0); }
+  }
+  d.forEach((v, k) => set(k, v));
+  return p;
 }
 
 /** Gives a scene at least `need` seconds, taken from the steps (never below 2.4 s each), so the length stays as chosen. */
-function stretch(plan: Plan, key: "hook" | "reward", need: number): Plan {
-  const p = structuredClone(plan), max = key === "hook" ? 6 : 5;
-  let short = Math.min(max, Math.ceil(need * 10) / 10) - p[key].duration;
-  for (let moved = true; short > 0.05 && moved; ) {
-    moved = false;
-    for (const s of p.steps) if (short > 0.05 && s.duration > 2.45) { s.duration = Math.round((s.duration - 0.1) * 10) / 10; p[key].duration = Math.round((p[key].duration + 0.1) * 10) / 10; short -= 0.1; moved = true; }
-  }
-  return p;
-}
 
 /** The plan with its creator: her take(s), her own voice lines, room b-roll and a still. Throws CreatorFailed. */
 export async function creatorFor(plan: Plan, onStep: (text: string) => void = () => {}): Promise<Plan> {
@@ -275,20 +377,15 @@ export async function creatorFor(plan: Plan, onStep: (text: string) => void = ()
       Promise.all(rest.map((chunk, i) => take(i + 1, chunk, plan, still, ctrl.signal))),
       film("broll", `The same place from the image, ${castOf(plan).place}, with the ${words(castOf(plan)).n} out of frame: a slow handheld pan across the details of the place in soft natural light. No people. ${rules(castOf(plan))}`, Math.min(15, steps), still, false, ctrl.signal).then((x) => (onStep("B-roll filmed"), x)),
     ]);
-    const cuts = [one, ...more].flatMap((t) => t.cuts);
-    const hookCut = cuts.find((c) => c.type === "hook" && c.take === one.file);
-    const verdictCut = cuts.find((c) => c.type === "reward");
-    // The payoff shows the take from just before she says it. Without her line there, it shows the app screen as usual.
-    const verdictAt = verdictCut ? Math.max(0, verdictCut.start - 0.3) : 0;
-    let out: Plan = { ...plan, creator: {
-      hook: one.file, verdict: verdictCut?.take ?? null, broll, face, verdictAt,
-      lines: cuts.map((c) => ({ scene: c.scene, text: c.text, file: c.file, seconds: c.seconds,
-        lead: c === hookCut ? c.start : c === verdictCut ? c.start - verdictAt : null })),
-    } };
-    // Her hook and payoff must fit their scenes at her own pace, so her lips and voice stay together.
-    if (hookCut) out = stretch(out, "hook", hookCut.start + hookCut.seconds + 0.25);
-    if (verdictCut) out = stretch(out, "reward", verdictCut.start - verdictAt + verdictCut.seconds + 0.3);
-    if (cuts.length < lines.length) onStep(`Her own voice says ${cuts.length} of ${lines.length} lines; a similar voice reads the rest`);
+    const takes = [one, ...more];
+    const said = takes.filter((t) => t.ok).flatMap((t) => t.lines.map((l) => ({ ...l, take: t.file })));
+    const verdict = said.find((l) => l.type === "reward");
+    const out = fitVoice(takes, { ...plan, creator: {
+      hook: one.file, verdict: verdict?.take ?? null, broll, face, verdictAt: verdict ? Math.max(0, verdict.a - 0.35) : 0, lines: [], voice: [],
+    } });
+    const pieces = out.creator.voice;
+    console.log(`Her voice: ${pieces.map((v) => `${v.take.split("/").pop()} ${v.from.toFixed(2)}s+${v.seconds.toFixed(2)}s at ${v.at.toFixed(2)}s`).join(", ")}; video ${out.hook.duration}+${out.steps.map((x) => x.duration).join("+")}+${out.reward.duration}+${out.cta.duration}s`);
+    if (said.length < lines.length) onStep(`Her own voice says ${said.length} of ${lines.length} lines; a similar voice reads the rest`);
     return planSchema.parse(out);
   } catch (e) {
     ctrl.abort();

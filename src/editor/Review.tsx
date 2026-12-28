@@ -1,7 +1,7 @@
 import { Player, type PlayerRef } from "@remotion/player";
 import React, { useMemo, useRef, useState } from "react";
 import { FPS, H, MUSIC_MOODS, VOICES, W, planSchema, totalSeconds, type Plan } from "../plan";
-import { autoOf, musicOf, voiceOf } from "../sound";
+import { autoOf, musicOf, voiceOf, hasTake } from "../sound";
 import type { ProjectView, Version } from "../state";
 import { template } from "../templates";
 import { scenes, stepBeats, totalFrames } from "../timeline";
@@ -64,7 +64,7 @@ function SoundPanel({ p, plan, working, setProject, fail, flush }: { p: ProjectV
     try { await flush(); const r = await api<ProjectView & { audioNote: string | null }>(`/api/projects/${p.id}/audio`, json("POST", { music, voice })); setProject(r); setNote(r.audioNote); }
     catch (e) { fail(e); } finally { setBusy(false); }
   };
-  const own = plan.template === "in-use" && plan.creator.lines.length > 0;
+  const own = hasTake(plan);
   const autoVoice = own ? "creator" : auto.voice;
   const has = !!plan.audio.bed || plan.audio.lines.length > 0 || (own && voiceOf(plan) === "creator");
   const said = voiceOf(plan) === "creator"
