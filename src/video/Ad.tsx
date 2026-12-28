@@ -13,7 +13,7 @@ import { HandBack, Thumb } from "./Hand";
 import { PhotoBackdrop, TapRing } from "./Photo";
 import { Backdrop, StoryShot } from "./Story";
 import { Soundtrack } from "./Sound";
-import { CreatorBroll, CreatorPip, CreatorShot } from "./Creator";
+import { CreatorBroll, CreatorPip, CreatorShot, Propped } from "./Creator";
 import { creatorLine, spoken } from "../sound";
 import { LockedScreen } from "./LockedScreen";
 
@@ -283,7 +283,9 @@ const UseHook: React.FC<{ s: Scene & { type: "hook" }; p: AdProps }> = ({ s, p }
   const t = useCurrentFrame();
   const a = p.assets[s.assetId], c = p.plan.creator;
   if (c?.hook) return <>
-    <CreatorShot files={p.files ?? "/files/"} file={c.hook} from={0} />
+    {p.plan.effect === "genz-shake"
+      ? <Propped files={p.files ?? "/files/"} file={c.hook} />
+      : <CreatorShot files={p.files ?? "/files/"} file={c.hook} from={0} />}
     <Chip text={p.plan.hook.text} t={t - hookLead(p)} size={fit(p.plan.hook.text, 64, 48)} top={150} />
     <AiLabel />
   </>;

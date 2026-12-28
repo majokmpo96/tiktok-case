@@ -61,9 +61,9 @@ const gemini = http.createServer((q, r) => { let body = ""; q.on("data", (c) => 
   // Speech comes through the interactions API, with the tone in speech_metadata (never in the text that is read).
   if (/\/interactions/.test(q.url ?? "") && /omni/.test(body)) {
     const req = JSON.parse(body), text = typeof req.input === "string" ? req.input : req.input.find((x: any) => x.type === "text").text;
-    assert.match(text, /screen faces away from the camera/, "the creator's phone never shows a made-up screen");
-    if (/looks silently into the camera/.test(text)) paused = true;
-    if (/props the phone up/.test(text)) propped = true;
+    assert.match(text, /the camera IS her phone, so no phone/, "no phone is ever in the creator's shot");
+    if (/looks silently into the lens/.test(text)) paused = true;
+    if (/steps back from the camera into frame/.test(text)) propped = true;
     const lines = [...text.matchAll(/\d+\. "([^"]*)"/g)].map((m) => m[1]);
     filmed++;
     const data = lines.length ? takeClip(lines, /silently|props the phone/.test(text) ? 1.1 : 0.3) : clip;
@@ -74,6 +74,7 @@ const gemini = http.createServer((q, r) => { let body = ""; q.on("data", (c) => 
     const hz = toneOf(JSON.parse(body).contents[0].parts[1].inlineData.data), near = tones.find((t) => Math.abs(t.hz - hz) < 20);
     r.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: `CLEAN\n${near?.text ?? ""}` }] } }] })); return;
   }
+  if (/Is a phone, smartphone or camera visible/.test(body)) { r.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: "NO PHONE" }] } }] })); return; }
   if (/Is there any singing/.test(body)) { r.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: "NO VOICE" }] } }] })); return; }
   if (/\/interactions/.test(q.url ?? "")) {
     const req = JSON.parse(body || "{}"), input = req.input?.[0];

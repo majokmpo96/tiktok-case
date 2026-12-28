@@ -7,6 +7,8 @@ import { planSchema, totalSeconds } from "../src/plan";
 import { AgentFailed, runAgent, type Client, type LogEntry } from "./agent";
 import { Locked, catalogOf, compile, draftJsonSchema, unsourced, violations } from "./lock";
 import { findScreen } from "./photos";
+import { PROP_FRAMES, propAt } from "../src/video/Creator";
+import { pauseOf } from "../src/plan";
 
 const words = (t: string, y: number) => t.split(" ").map((text, i) => ({ text, x: 0.1 + i * 0.12, y, w: 0.1, h: 0.02, conf: 95 }));
 const asset = (id: string, lines: string[], duration: number | null = null): Asset => ({
@@ -144,7 +146,11 @@ test("app UI is drawn in one file, and the agent can't reach files, uploads or t
   assert.deepEqual([...story.matchAll(/src=\{([^}]+)\}/g)].map((m) => m[1]), ["files + file", "files + file", "files + file"]);
   // The creator clips likewise: server-made files only, never an upload or its URL.
   const creator = readFileSync("src/video/Creator.tsx", "utf8");
-  assert.doesNotMatch(creator, /\bassets?\b|\.url\b|master|<(img|video|canvas)\b|filter:|mixBlendMode/);
+  assert.doesNotMatch(creator, /\bassets?\b|\.url\b|master|<(img|video|canvas)\b|mixBlendMode|children/);
+  // A filter only in Propped (the Gen Z shake's motion blur), which renders her take by name and wraps nothing else.
+  assert.deepEqual([...creator.matchAll(/filter:/g)].length, 2);
+  const from = creator.indexOf("export const Propped"), to = creator.indexOf("export const", from + 1);
+  for (const m of creator.matchAll(/filter:/g)) assert.ok(m.index! > from && (to < 0 || m.index! < to), "filters only inside Propped");
   assert.deepEqual([...creator.matchAll(/src=\{([^}]+)\}/g)].map((m) => m[1]), ["src", "files + file", "files + file", "files + file"]);
   const imports = [...readFileSync("server/agent.ts", "utf8").matchAll(/(?:from|import|require)\s*\(?\s*"([^"]+)"/g)].map((m) => m[1]).sort();
   assert.deepEqual(imports, ["../src/plan", "./lock", "@anthropic-ai/sdk"]);
@@ -167,4 +173,17 @@ test("the creator's own voice is used only when it says the approved line", asyn
   assert.ok(!saysLine("it sold for $55", "it sold for $45"), "a changed price is refused");
   assert.ok(!saysLine("it sold for $45 and it was free and so easy", "it sold for $45"), "added claims are refused");
   assert.ok(!saysLine("", "it sold for $45"));
+});
+
+test("Gen Z shake: the propping move is computed, ends exactly still, and never jumps", () => {
+  assert.equal(pauseOf({ template: "in-use", effect: "genz-shake" }), PROP_FRAMES, "the hook waits until the phone is at rest");
+  for (const f of [PROP_FRAMES, PROP_FRAMES + 1, 400]) assert.deepEqual(propAt(f), { rot: 0, x: 0, y: 0 });
+  assert.ok(Math.abs(propAt(0).rot) > 10, "it starts tilted in her hand");
+  for (let f = 1; f <= PROP_FRAMES; f++) {
+    const a = propAt(f - 1), b = propAt(f);
+    assert.ok(Math.abs(a.rot - b.rot) < 4 && Math.abs(a.y - b.y) < 4, `frame ${f} moves smoothly`);
+  }
+  const creator = readFileSync("src/video/Creator.tsx", "utf8"), prompt = readFileSync("server/creator.ts", "utf8");
+  assert.doesNotMatch(prompt.match(/"genz-shake": "([^"]*)"/)![1], /shake|wobble|tilt|props?/i, "the video model is never asked for the shake");
+  assert.match(creator, /export const Propped/);
 });

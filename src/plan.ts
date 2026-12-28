@@ -53,6 +53,7 @@ export const EFFECTS = ["none", "millennial-pause", "genz-shake"] as const;
 export type Effect = (typeof EFFECTS)[number];
 export const EFFECT_NAMES: Record<Effect, string> = { none: "None", "millennial-pause": "Millennial pause", "genz-shake": "Gen Z shake" };
 /** Frames before the hook is said: the Millennial pause's silent beat, or Gen Z shake's phone being propped up. */
+// genz-shake: PROP_FRAMES in src/video/Creator.tsx, the phone being propped up.
 const LEAD_FRAMES: Record<Effect, number> = { none: 0, "millennial-pause": 30, "genz-shake": 36 };
 export const pauseOf = (plan: { template: string; effect?: Effect }) => (plan.template === "in-use" ? LEAD_FRAMES[plan.effect ?? "none"] : 0);
 

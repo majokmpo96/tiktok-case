@@ -21,9 +21,10 @@ export class CreatorFailed extends PhotoFailed {}
 const hash = (...parts: string[]) => createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 20);
 
 const PERSON = "a woman in her late twenties with shoulder-length dark hair and a relaxed oversized cream sweater, in her bright, lived-in bedroom";
-const RULES = "Vertical 9:16 selfie video filmed on a phone's front camera, natural window light, realistic skin, authentic TikTok creator style. "
+const RULES = "Vertical 9:16 selfie video. The whole video is exactly what her phone's front camera records: the camera IS her phone, so no phone, "
+  + "no second camera and no camera operator ever appears in the frame, and she holds nothing in her hands. Natural window light, realistic skin, authentic TikTok creator style. "
   + "Sound: only her own voice in a quiet room. No music, no singing, no narrator, no other voices or sound effects. "
-  + "If she holds a phone, its screen faces away from the camera and is never visible. No text, captions, logos, watermarks or on-screen graphics. No other people.";
+  + "No text, captions, logos, watermarks or on-screen graphics. No other people.";
 
 /** A Gemini video clip, optionally starting from an image, kept at 720 × 1280 (as made) and 30 fps: smaller to decode when rendering. */
 async function film(name: string, prompt: string, seconds: number, image: Buffer | null, sound: boolean, signal: AbortSignal) {
@@ -82,6 +83,22 @@ async function heard(wav: string, signal: AbortSignal): Promise<{ said: string; 
   return { said: rest.join(" ").trim(), clean: /^\W*CLEAN\b/i.test(first) };
 }
 
+/** Whether a phone or camera can be seen in a take: the shot is her phone's own camera, so it never may. Unsure counts as no. */
+async function phoneInFrame(file: string, signal: AbortSignal): Promise<boolean> {
+  const video = (await readFile(abs(file))).toString("base64");
+  const r = await fetch(`${ENDPOINT}/v1beta/models/${HEAR}:generateContent`, {
+    method: "POST", signal, headers: { "content-type": "application/json", "x-goog-api-key": geminiKey() },
+    body: JSON.stringify({ contents: [{ role: "user", parts: [
+      { text: "This video should be filmed by the woman's own phone, so no phone should appear in it. Is a phone, smartphone or camera visible anywhere in the frame at any moment, including in her hands? Answer only PHONE or NO PHONE." },
+      { inlineData: { mimeType: "video/mp4", data: video } },
+    ] }] }),
+  }).catch(() => null);
+  if (!r?.ok) return false;
+  const j: any = await r.json().catch(() => null);
+  spendListen("Checking for a phone in frame", HEAR, j?.usageMetadata);
+  return /^\W*PHONE\b/i.test(String(j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "").trim());
+}
+
 /** Stretches of speech in a take, as [start, end] seconds, split where the sound drops to silence. */
 export function speechParts(log: string, duration: number): [number, number][] {
   const quiet: [number, number][] = [];
@@ -121,9 +138,10 @@ export function saysLine(said: string, line: string) {
 type Line = { scene: number; text: string; type: string };
 type Cut = Line & { file: string; seconds: number; start: number; take: string };
 const OPENING: Record<string, string> = {
-  none: "She holds the phone at arm's length, handheld, and looks straight into the camera with curious energy, like starting a story for her followers.",
-  "millennial-pause": "She holds the phone at arm's length, handheld. She first looks silently into the camera for about one second with a slightly awkward, knowing smile, saying nothing.",
-  "genz-shake": "The video opens as she props the phone up against something on a shelf to film herself: for the first second the frame wobbles, tilts and settles naturally while her hand adjusts and lets go of the phone, then she steps back into frame. From then on the phone stays put.",
+  none: "A handheld selfie: she films herself at arm's length, her arm reaching toward the camera at the edge of the frame, and looks straight into the lens with curious energy, like starting a story for her followers.",
+  "millennial-pause": "A handheld selfie: she films herself at arm's length, her arm reaching toward the camera at the edge of the frame. She first looks silently into the lens for about one second with a slightly awkward, knowing smile, saying nothing.",
+  // Only a still shot is filmed: the phone being propped up is a camera move computed in code (Propped in src/video/Creator.tsx).
+  "genz-shake": "A locked-off shot from a camera resting still on a shelf. The video opens as she steps back from the camera into frame, about a metre away, and faces the lens.",
 };
 const WORDS_PER_SECOND = 2.7, GAP = 0.8;
 const estimate = (lines: Line[], lead: number) => lead + lines.reduce((n, l) => n + l.text.split(/\s+/).length / WORDS_PER_SECOND, 0) + GAP * (lines.length - 1) + 0.8;
@@ -148,10 +166,15 @@ async function take(n: number, lines: Line[], plan: Plan, image: Buffer | null, 
   const happy = lines.findIndex((l) => l.type === "reward");
   let file = "";
   for (const attempt of [0, 1]) {
-    const who = image ? "The same woman from the image, same room, clothes and voice, keeps talking to her phone's camera, handheld." : `${PERSON}. ${OPENING[plan.effect] ?? OPENING.none}`;
+    const who = image ? `The same woman from the image, same room, clothes and voice, keeps talking to the camera, ${plan.effect === "genz-shake" ? "which rests still on the shelf" : "filming herself at arm's length"}.` : `${PERSON}. ${OPENING[plan.effect] ?? OPENING.none}`;
     const prompt = `${who} She talks to her followers about an app she just tried, saying exactly these lines in this order and nothing else, clearly and naturally in English, with a clear pause of about one second between lines: ${script}.`
       + (happy >= 0 ? ` When she says line ${happy + 1} she lights up, genuinely surprised and happy.` : "") + ` ${RULES}${attempt ? " Pause clearly between lines." : ""}`;
     file = await film(`take${n + 1}`, prompt, Math.min(15, Math.ceil(estimate(lines, lead))), image, true, signal);
+    // The shot is her phone's own camera, so a take where a phone shows up is never used: filmed again once, then refused.
+    if (await phoneInFrame(file, signal)) {
+      if (!attempt) { console.log(`Take ${n + 1} shows a phone in frame; filming it again`); continue; }
+      throw new CreatorFailed("Both takes showed a phone in frame, so neither is used.");
+    }
     const length = Number((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", abs(file)])).stdout.trim()) || 0;
     const { stderr } = await run("ffmpeg", ["-hide_banner", "-nostats", "-i", abs(file), "-vn", "-af", "silencedetect=noise=-32dB:d=0.35", "-f", "null", "-"], { maxBuffer: 1 << 22 });
     // The first part of a take with an effect is the pause or the phone being set down: no line starts before it.
