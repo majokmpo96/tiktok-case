@@ -50,7 +50,8 @@ const gemini = http.createServer((q, r) => { let body = ""; q.on("data", (c) => 
     r.end(JSON.stringify({ id: `c${filmed}`, status: "completed", steps: [{ type: "model_output", content: [{ type: "video", mime_type: "video/mp4", data: clip }] }] }));
     return;
   }
-  if (/Transcribe the speech/.test(body)) { r.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: lastLine }] } }] })); return; }
+  if (/Transcribe the speech/.test(body)) { r.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: `CLEAN\n${lastLine}` }] } }] })); return; }
+  if (/Is there any singing/.test(body)) { r.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: "NO VOICE" }] } }] })); return; }
   if (/\/interactions/.test(q.url ?? "")) {
     const req = JSON.parse(body || "{}"), input = req.input?.[0];
     assert.ok(input?.annotations?.[0]?.type === "speech_metadata" && !/read this|creator/i.test(input.text), `speech request: ${body.slice(0, 300)}`);

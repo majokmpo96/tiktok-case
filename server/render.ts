@@ -7,7 +7,24 @@ import { scenes, stepBeats } from "../src/timeline";
 import type { AdProps } from "../src/video/Ad";
 import { abs } from "./media";
 
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import os from "node:os";
+
+/** The memory this container may use (its cgroup limit), not the host's. */
+function memoryMb() {
+  for (const f of ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"]) {
+    try { const n = Number(readFileSync(f, "utf8").trim()); if (n > 0 && n < 2 ** 50) return n / 2 ** 20; } catch { /* not this cgroup version */ }
+  }
+  return os.totalmem() / 2 ** 20;
+}
+/**
+ * Each render tab decodes the video clips at full size, so small servers (Railway's trial has 1 GB) get one tab and a
+ * small frame cache. RENDER_CONCURRENCY and VIDEO_CACHE_MB still override.
+ */
+const MEM = memoryMb();
+const SIZE = MEM <= 1600 ? { tabs: 1, cache: 96 } : MEM <= 3200 ? { tabs: 2, cache: 192 } : { tabs: "100%" as const, cache: 512 };
+const TABS: number | "100%" = process.env.RENDER_CONCURRENCY ? Number(process.env.RENDER_CONCURRENCY) : SIZE.tabs;
+const CACHE = Number(process.env.VIDEO_CACHE_MB ?? SIZE.cache) * 1024 * 1024;
 const findPreinstalledBrowser = () => {
   const opt = "/opt/pw-browsers/chromium_headless_shell";
   if (existsSync(opt)) return opt;
@@ -31,11 +48,19 @@ export const prepare = () => (site ??= prebuilt ? Promise.resolve(prebuilt) : bu
 export async function render(props: AdProps, out: string, onProgress: (p: number) => void) {
   const serveUrl = await prepare();
   const composition = await selectComposition({ serveUrl, id: "ad", inputProps: props, browserExecutable });
-  await renderMedia({
+  const go = (concurrency: number | "100%") => renderMedia({
     serveUrl, composition, inputProps: props, browserExecutable, codec: "h264", crf: 16, colorSpace: "bt709", imageFormat: "jpeg", jpegQuality: 100, x264Preset: "veryfast",
-    offthreadVideoCacheSizeInBytes: Number(process.env.VIDEO_CACHE_MB ?? 512) * 1024 * 1024,
-    muted: false, concurrency: process.env.RENDER_CONCURRENCY ? Number(process.env.RENDER_CONCURRENCY) : "100%", outputLocation: abs(out), onProgress: ({ progress }) => onProgress(progress),
+    offthreadVideoCacheSizeInBytes: CACHE, timeoutInMilliseconds: 120_000,
+    muted: false, concurrency, outputLocation: abs(out), onProgress: ({ progress }) => onProgress(progress),
   });
+  try { await go(TABS); }
+  catch (e) {
+    if (TABS === 1) throw e;
+    // A tab that ran out of memory or time: once more, one tab at a time.
+    console.error("Render failed, trying again with one tab:", (e as Error)?.message?.split("\n")[0]);
+    onProgress(0);
+    await go(1);
+  }
 }
 
 /** One JPEG with a still from every scene, for the agent to look at. */

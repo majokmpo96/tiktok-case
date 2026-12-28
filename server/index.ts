@@ -389,7 +389,11 @@ async function produce(p: Project, v: Version, assets: Record<string, Asset>) {
   } catch (e) {
     console.error(e);
     v.stage = "error";
-    v.error = e instanceof Tampered || (e instanceof Error && /No (price|text)/.test(e.message)) ? e.message : "The render failed. Try again; if it repeats, check the screens in this version.";
+    const msg = e instanceof Error ? e.message : String(e);
+    v.error = e instanceof Tampered || /No (price|text)/.test(msg) ? msg
+      : /memory|SIGKILL|crash|Target closed|Session closed|exited with signal/i.test(msg) ? "The server ran out of memory while rendering. Try again; on a server with more memory it goes through."
+      : /timeout|timed out|delayRender/i.test(msg) ? "The server was too slow to read the video clips in time. Try again."
+      : `The render failed (${msg.split("\n")[0].replace(/https?:\/\/\S+/g, "").slice(0, 140)}). Try again; if it repeats, check the screens in this version.`;
   }
   v.seconds = (Date.now() - started) / 1000;
   await touch(p);

@@ -27,7 +27,7 @@ const VOICE: Record<string, { name: string; style: string }> = {
 const MOOD: Record<string, string> = {
   upbeat: "Upbeat modern pop beat, 118 bpm, bright plucks, punchy drums, confident and fun",
   chill: "Chill lo-fi hip hop groove, 90 bpm, soft keys, warm bass, relaxed and focused",
-  cinematic: "Emotional cinematic build, starts quiet and thoughtful with soft piano, lifts into a hopeful uplifting beat",
+  cinematic: "Emotional cinematic build with piano, strings and drums only, starts quiet and thoughtful, lifts into a hopeful uplifting beat",
 };
 const hash = (...parts: string[]) => createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 20);
 
@@ -99,12 +99,34 @@ export async function line(voice: string, text: string, signal: AbortSignal) {
 }
 
 /** An instrumental bed a little longer than the ad, faded out at its end. */
+/** Whether a listening model hears any human voice in a music take. Unsure counts as no voice. */
+async function hasVoice(mp3: Buffer, signal: AbortSignal): Promise<boolean> {
+  const r = await fetch(`${ENDPOINT}/v1beta/models/${process.env.GEMINI_TRANSCRIBE_MODEL?.trim() || "gemini-3.5-flash"}:generateContent`, {
+    method: "POST", signal, headers: { "content-type": "application/json", "x-goog-api-key": geminiKey() },
+    body: JSON.stringify({ contents: [{ role: "user", parts: [
+      { text: "Listen to this music. Is there any singing, humming, choir, vocal chops, spoken words or any human voice in it? Answer VOICE or NO VOICE." },
+      { inlineData: { mimeType: "audio/mpeg", data: mp3.toString("base64") } },
+    ] }] }),
+  }).catch(() => null);
+  if (!r?.ok) return false;
+  const j: any = await r.json().catch(() => null);
+  const a = String(j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "");
+  return /\bVOICE\b/.test(a) && !/\bNO VOICE\b/.test(a);
+}
+
 export async function bed(mood: string, template: string, length: number, signal: AbortSignal) {
   const want = Math.ceil(length) + 1;
-  const file = `audio/music-${mood}-${hash("m1", MOOD[mood], template, String(want))}.mp3`;
+  const file = `audio/music-${mood}-${hash("m2", MOOD[mood], template, String(want))}.mp3`;
   await once(file, async (tmp) => {
-    const prompt = `Instrumental only, no vocals, no lyrics. ${MOOD[mood]}. Background music for a ${want}-second vertical app ad with a voiceover on top: steady energy, no long intro, clean ending.`;
-    const { data } = await generate(LYRIA, prompt, {}, signal, "Lyria");
+    // The voiceover goes on top, so the bed must have no voice at all: each take is listened to, and one with any
+    // singing, choir, humming or speech is made again.
+    let data: Buffer | null = null;
+    for (const attempt of [0, 1, 2]) {
+      const prompt = `Instrumental only: no vocals, no choir, no humming, no vocal chops, no lyrics, no spoken words. ${MOOD[mood]}. Background music for a ${want}-second vertical app ad with a voiceover on top: steady energy, no long intro, clean ending.${attempt ? " Strictly instruments only." : ""}`;
+      const take = (await generate(LYRIA, prompt, {}, signal, "Lyria")).data;
+      if (!(await hasVoice(take, signal))) { data = take; break; }
+    }
+    if (!data) throw new AudioFailed("Lyria kept adding voices to the music.");
     const src = `${tmp}.in`; await writeFile(src, data);
     await run("ffmpeg", ["-y", "-loglevel", "error", "-stream_loop", "-1", "-i", src, "-t", String(want), "-af", `afade=t=in:d=0.3,afade=t=out:st=${want - 1.6}:d=1.6,loudnorm=I=-16:TP=-1.5`, "-ar", "48000", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", tmp]).finally(() => rm(src, { force: true }));
   });

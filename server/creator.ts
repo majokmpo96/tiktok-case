@@ -21,11 +21,12 @@ const hash = (...parts: string[]) => createHash("sha256").update(parts.join("\u0
 
 const PERSON = "a woman in her late twenties with shoulder-length dark hair and a relaxed oversized cream sweater, in her bright, lived-in bedroom";
 const RULES = "Vertical 9:16 selfie video filmed on a phone's front camera, natural window light, realistic skin, handheld, authentic TikTok creator style. "
+  + "Sound: only her own voice in a quiet room. No music, no singing, no narrator, no other voices or sound effects. "
   + "If she holds a phone, its screen faces away from the camera and is never visible. No text, captions, logos, watermarks or on-screen graphics. No other people.";
 
-/** A Gemini video clip, optionally starting from an image, normalised to 1080 × 1920 at 30 fps. */
+/** A Gemini video clip, optionally starting from an image, kept at 720 × 1280 (as made) and 30 fps: smaller to decode when rendering. */
 async function film(name: string, prompt: string, seconds: number, image: Buffer | null, sound: boolean, signal: AbortSignal) {
-  const file = `photos/creator-${name}-${hash("c1", VIDEO, prompt, String(seconds), image ? hash(image.toString("base64")) : "")}.mp4`;
+  const file = `photos/creator-${name}-${hash("c2", VIDEO, prompt, String(seconds), image ? hash(image.toString("base64")) : "")}.mp4`;
   await once(file, async (tmp) => {
     const input = image ? [{ type: "image", mime_type: "image/jpeg", data: image.toString("base64") }, { type: "text", text: prompt }] : prompt;
     let r: any;
@@ -52,28 +53,32 @@ async function film(name: string, prompt: string, seconds: number, image: Buffer
     } else throw new CreatorFailed("The video model returned no video.");
     const src = `${tmp}.in.mp4`; await writeFile(src, data);
     await run("ffmpeg", ["-y", "-loglevel", "error", "-i", src, "-t", String(seconds + 0.4),
-      "-vf", `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=30,format=yuv420p`,
+      "-vf", `scale=${(W * 2) / 3}:${(H * 2) / 3}:force_original_aspect_ratio=increase,crop=${(W * 2) / 3}:${(H * 2) / 3},fps=30,format=yuv420p`,
       "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", ...(sound ? ["-c:a", "aac", "-b:a", "160k", "-ar", "48000"] : ["-an"]), "-movflags", "+faststart", "-f", "mp4", tmp])
       .finally(() => rm(src, { force: true }));
   });
   return file;
 }
 
-/** What the creator says in a clip, as a transcription model hears it. "" when it can't tell. */
-async function heard(file: string, signal: AbortSignal): Promise<string> {
+/**
+ * What the creator says in a clip, as a listening model hears it, and whether her voice is the only sound in it.
+ * A clip with music, singing or a second voice is never played with its own sound. "" when it can't tell.
+ */
+async function heard(file: string, signal: AbortSignal): Promise<{ said: string; clean: boolean }> {
   const wav = `${abs(file)}.heard.wav`;
-  try { await run("ffmpeg", ["-y", "-loglevel", "error", "-i", abs(file), "-vn", "-ac", "1", "-ar", "16000", wav]); } catch { return ""; }
+  try { await run("ffmpeg", ["-y", "-loglevel", "error", "-i", abs(file), "-vn", "-ac", "1", "-ar", "16000", wav]); } catch { return { said: "", clean: false }; }
   const audio = (await readFile(wav)).toString("base64"); await rm(wav, { force: true });
   const r = await fetch(`${ENDPOINT}/v1beta/models/${HEAR}:generateContent`, {
     method: "POST", signal, headers: { "content-type": "application/json", "x-goog-api-key": geminiKey() },
     body: JSON.stringify({ contents: [{ role: "user", parts: [
-      { text: "Transcribe the speech in this audio exactly, word for word. Write numbers as digits and prices with their currency symbol. Reply with the words only, or nothing if no one speaks." },
+      { text: "Transcribe the speech in this audio exactly, word for word. Write numbers as digits and prices with their currency symbol. On the first line write CLEAN if the only sound is one person speaking (quiet room tone is fine), or MIXED if there is any music, singing, a second voice, narration or other sounds. On the second line write the words only, or nothing if no one speaks." },
       { inlineData: { mimeType: "audio/wav", data: audio } },
     ] }] }),
   }).catch(() => null);
-  if (!r?.ok) return "";
+  if (!r?.ok) return { said: "", clean: false };
   const j: any = await r.json().catch(() => null);
-  return String(j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "").trim();
+  const [first = "", ...rest] = String(j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "").trim().split("\n");
+  return { said: rest.join(" ").trim(), clean: /^\W*CLEAN\b/i.test(first) };
 }
 
 /** The same words in the same order, ignoring case and punctuation; at most two filler words around them. */
@@ -91,7 +96,8 @@ async function speaking(name: string, line: string, action: string, seconds: num
   for (const attempt of [0, 1]) {
     const say = `She ${action} and says, clearly and naturally in English, exactly these words and nothing else: "${line}"`;
     const file = await film(name, `${image ? "The same woman from the image, same room and clothes. " : `${PERSON}. `}${say}. ${RULES}${attempt ? " Say only the quoted words." : ""}`, seconds, image, true, signal);
-    if (saysLine(await heard(file, signal), line)) return { file, says: line };
+    const h = await heard(file, signal);
+    if (h.clean && saysLine(h.said, line)) return { file, says: line };
     if (attempt) return { file, says: "" };
   }
   throw new Error("unreachable");
