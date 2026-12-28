@@ -3,7 +3,7 @@
 import React from "react";
 import { Audio, Sequence, interpolate } from "remotion";
 import { FPS, type Plan } from "../plan";
-import { spoken, voiceOf, musicOf, madeFor } from "../sound";
+import { madeFor, musicOf, nativeScenes, spoken, voiceOf } from "../sound";
 import { scenes, totalFrames } from "../timeline";
 
 const LEAD = 5; // frames into a scene before its line starts
@@ -17,9 +17,11 @@ export function Soundtrack({ plan, files }: { plan: Plan; files: string }) {
     const rate = Math.min(1.3, Math.max(1, l.seconds / room)); // a long line is read a little faster, never cut mid-word if it fits
     return { ...l, from: s.from + LEAD, frames: s.frames - LEAD, rate, end: s.from + LEAD + Math.ceil((l.seconds / rate) * FPS) };
   });
+  // The creator's own voice counts as speech too, so the music drops under it.
+  const talk = [...lines, ...nativeScenes(plan).map((i) => ({ from: all[i].from, end: all[i].from + all[i].frames }))];
   const duck = (f: number) => {
     let d = 0;
-    for (const l of lines) {
+    for (const l of talk) {
       const gap = f < l.from ? l.from - f : f > l.end ? f - l.end : 0;
       d = Math.max(d, 1 - Math.min(1, gap / 8));
     }

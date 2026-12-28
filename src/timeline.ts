@@ -126,7 +126,17 @@ export function hookRect(a: Asset, s: Scene, t: number, template: TemplateId = "
   return { ...b, y };
 }
 
-export function rewardRect(a: Asset, t: number, template: TemplateId = "steps", photo: Photo | null = null): Rect {
+/** Creator review with a verdict clip: the payoff screen is a card in the lower right, over the creator. */
+export function cardRect(a: { width: number; height: number }, t: number): Rect {
+  const w = 430, h = Math.round((a.height * w) / a.width), x = W - w - 56, y = H - h - 150;
+  return t >= 14 ? { x, y, w, h } : { x, y: mix(H + 40, y, ease((t - 2) / 12)), w, h };
+}
+export const creatorOn = (plan: { template: TemplateId; creator?: { hook: string | null; verdict: string | null } }) => ({
+  hook: plan.template === "in-use" && !!plan.creator?.hook, verdict: plan.template === "in-use" && !!plan.creator?.verdict,
+});
+
+export function rewardRect(a: Asset, t: number, template: TemplateId = "steps", photo: Photo | null = null, card = false): Rect {
+  if (card) return cardRect(a, t);
   if (photo) return photoRect(a, photo.screen);
   const b = baseRect(a, template);
   if (template === "everyday") return b;
@@ -155,6 +165,8 @@ export function checkpoints(plan: Plan, assets: Record<string, Asset>): Checkpoi
     if (s.type === "hook") {
       // The everyday template opens on a moment of the day, with no screen to check.
       if (tpl === "everyday") continue;
+      // Creator review opens on the creator, with no screen to check.
+      if (creatorOn(plan).hook) continue;
       const t = s.frames - 16, a = assets[s.assetId];
       add("Hook", a.id, t, hookRect(a, s, t, tpl), L.hookTop, s.trimStart);
     } else if (s.type === "step") {
@@ -166,7 +178,7 @@ export function checkpoints(plan: Plan, assets: Record<string, Asset>): Checkpoi
       at("after tap", s.frames - 2);
     } else if (s.type === "reward") {
       const t = s.frames - 3, a = assets[s.assetId];
-      add("Reward", a.id, t, rewardRect(a, t, tpl, photoOf(plan, plan.steps.length)), L.top, s.trimStart);
+      add("Reward", a.id, t, rewardRect(a, t, tpl, photoOf(plan, plan.steps.length), creatorOn(plan).verdict), L.top, s.trimStart);
     }
   }
   return out;

@@ -13,6 +13,8 @@ import { HandBack, Thumb } from "./Hand";
 import { PhotoBackdrop, TapRing } from "./Photo";
 import { Backdrop, StoryShot } from "./Story";
 import { Soundtrack } from "./Sound";
+import { CreatorBroll, CreatorPip, CreatorShot } from "./Creator";
+import { nativeScenes } from "../sound";
 import { LockedScreen } from "./LockedScreen";
 
 export type AdProps = {
@@ -268,9 +270,18 @@ const SpeedOverlay: React.FC<{ p: AdProps }> = ({ p }) => {
 /** A quick white flash at each cut, gone long before any frame the audit checks. */
 const Whip: React.FC<{ t: number }> = ({ t }) => (t < 5 ? <AbsoluteFill style={{ background: "#FFFFFF", opacity: (1 - t / 5) * 0.55 }} /> : null);
 
+/** Said on every frame that shows the generated creator. */
+const AiLabel: React.FC = () => <div style={{ position: "absolute", left: 48, bottom: 64, background: "rgba(0,0,0,.5)", color: "rgba(255,255,255,.92)", fontFamily: SANS, fontWeight: 700, fontSize: 28, padding: "8px 18px 10px", borderRadius: 999 }}>AI-generated creator</div>;
+const sceneIndex = (p: AdProps, type: Scene["type"]) => scenes(p.plan).findIndex((x) => x.type === type);
+
 const UseHook: React.FC<{ s: Scene & { type: "hook" }; p: AdProps }> = ({ s, p }) => {
   const t = useCurrentFrame();
-  const a = p.assets[s.assetId];
+  const a = p.assets[s.assetId], c = p.plan.creator;
+  if (c?.hook) return <>
+    <CreatorShot files={p.files ?? "/files/"} file={c.hook} voice={nativeScenes(p.plan).includes(sceneIndex(p, "hook"))} />
+    <Chip text={p.plan.hook.text} t={t} size={fit(p.plan.hook.text, 64, 48)} top={150} />
+    <AiLabel />
+  </>;
   return <>
     <LockedScreen a={a} rect={hookRect(a, s, t, "in-use")} time={s.trimStart} frozen layout="in-use" />
     <Chip text={p.plan.hook.text} t={t} size={fit(p.plan.hook.text, 64, 48)} top={150} />
@@ -285,7 +296,9 @@ const UseStep: React.FC<{ s: Scene & { type: "step" }; p: AdProps }> = ({ s, p }
   const pa = p.assets[prev.assetId];
   const prevTime = index > 0 ? (Math.round(prev.trimStart * FPS) + Math.round(prev.duration * FPS) - 1) / FPS : prev.trimStart;
   const slide = index > 0 ? 1 - anim.ease(t / 8) : 0;
+  const face = p.plan.creator?.face;
   return <>
+    {face && <CreatorPip files={p.files ?? "/files/"} file={face} ring={p.plan.brand.primary} />}
     <LockedScreen a={a} rect={r} time={step.trimStart} slide={slide} axis="y" previous={{ a: pa, time: prevTime }} layout="in-use" />
     {step.tap && <Finger x={r.x + step.tap.x * r.w} y={r.y + step.tap.y * r.h} t={t} start={k.finger} tap={k.tap} />}
     {/* The sticker steps aside during the punch-in, so it never sits on the zoomed UI. */}
@@ -297,7 +310,16 @@ const UseStep: React.FC<{ s: Scene & { type: "step" }; p: AdProps }> = ({ s, p }
 const UseReward: React.FC<{ s: Scene & { type: "reward" }; p: AdProps }> = ({ s, p }) => {
   const t = useCurrentFrame();
   const { reward, brand } = p.plan;
-  const a = p.assets[s.assetId];
+  const a = p.assets[s.assetId], c = p.plan.creator;
+  if (c?.verdict) return <>
+    <CreatorShot files={p.files ?? "/files/"} file={c.verdict} voice={nativeScenes(p.plan).includes(sceneIndex(p, "reward"))} />
+    {reward.effect !== "none" && <Confetti t={t} mode={reward.effect} colors={[brand.primary, "#FFFFFF", "#FFC93C"]} />}
+    <LockedScreen a={a} rect={rewardRect(a, t, "in-use", null, true)} time={s.trimStart} frozen layout="in-use" />
+    <Chip text={reward.text} t={t} size={fit(reward.text, 74, 56)} bg={brand.primary} top={140} />
+    {reward.subtext && <Chip text={reward.subtext} t={t - 8} size={40} top={262} />}
+    <AiLabel />
+    <Whip t={t} />
+  </>;
   return <>
     {reward.effect !== "none" && <Confetti t={t} mode={reward.effect} colors={[brand.primary, "#FFFFFF", "#FFC93C"]} />}
     <LockedScreen a={a} rect={rewardRect(a, t, "in-use")} time={s.trimStart} frozen layout="in-use" />
@@ -411,6 +433,10 @@ export const Ad: React.FC<AdProps> = (p) => {
   return (
     <AbsoluteFill style={{ background: p.plan.brand.stage, overflow: "hidden" }}>
       {tpl === "in-use" && <DarkStage p={p} />}
+      {tpl === "in-use" && p.plan.creator?.broll && (() => {
+        const st = scenes(p.plan).filter((x) => x.type === "step");
+        return <Sequence from={st[0].from} durationInFrames={st.reduce((n, x) => n + x.frames, 0)}><CreatorBroll files={p.files ?? "/files/"} file={p.plan.creator.broll} /></Sequence>;
+      })()}
       {tpl === "steps" && stockBg(p) && <Backdrop files={p.files ?? "/files/"} file={stockBg(p)!} dim={0.2} />}
       {scenes(p.plan).map((s, i) => <Sequence key={i} from={s.from} durationInFrames={s.frames}>{scene(s)}</Sequence>)}
       {tpl === "in-use" && <SpeedOverlay p={p} />}

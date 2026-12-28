@@ -17,12 +17,23 @@ export const autoOf = (t: TemplateId) => AUTO[t];
 /** Text read aloud: emoji, symbols and quote marks out; prices and words stay as written on screen. */
 export const speakable = (t: string) => t.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "").replace(/["“”«»]/g, "").replace(/\s+/g, " ").trim();
 
-/** One line per scene: the hook, each step's caption, the payoff and the closing line. */
+/** Scenes the creator says on camera, in the clip's own voice: only while the transcription matches the current text. */
+export function nativeScenes(plan: Plan): number[] {
+  if (plan.template !== "in-use") return [];
+  const all = scenes(plan), out: number[] = [];
+  const hook = all.findIndex((s) => s.type === "hook"), reward = all.findIndex((s) => s.type === "reward");
+  if (plan.creator.hook && plan.creator.hookSays && plan.creator.hookSays === speakable(plan.hook.text)) out.push(hook);
+  if (plan.creator.verdict && plan.creator.verdictSays && plan.creator.verdictSays === speakable(plan.reward.text)) out.push(reward);
+  return out;
+}
+
+/** One line per scene: the hook, each step's caption, the payoff and the closing line, less what the creator says. */
 export function spoken(plan: Plan): { scene: number; text: string }[] {
+  const native = nativeScenes(plan);
   return scenes(plan).map((s, scene) => {
     const raw = s.type === "hook" ? plan.hook.text : s.type === "step" ? s.step.caption : s.type === "reward" ? plan.reward.text : plan.cta.text;
     return { scene, text: speakable(raw) };
-  }).filter((l) => /[\p{L}\p{N}]/u.test(l.text));
+  }).filter((l) => /[\p{L}\p{N}]/u.test(l.text) && !native.includes(l.scene));
 }
 
 /** File names carry what they were made for: audio/music-<mood>-<hash>.mp3, audio/voice-<voice>-<hash>.wav. */

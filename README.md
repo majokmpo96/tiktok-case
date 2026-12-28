@@ -61,6 +61,10 @@ The template previews and the story sample use media made once with Gemini (phot
 
 In real projects, the story format films its two opening scenes with Veo (2 to 4 minutes) and falls back to Gemini photos if Veo fails. Set `STORY_VIDEO=0` on the server to use photos only.
 
+## Creator review: the creator on camera
+
+With a Gemini key, the Creator review template films an AI-generated creator with `gemini-omni-1.2-flash` (`GEMINI_VIDEO_MODEL` to change it): a hook clip where she says the hook to camera, a verdict clip where she reacts and says the payoff, and room b-roll behind the steps, with her face in a corner circle. Her phone's screen always faces away, so no app UI is ever generated: the real screens are still placed only by the locked layer, and the audit checks them as before (the payoff screen is a card in the corner). Each spoken clip is transcribed (`GEMINI_TRANSCRIBE_MODEL`, default `gemini-3.5-flash`); her own voice plays only when it says the approved line word for word, otherwise the clip is muted and the voiceover reads the line. Frames with the creator carry an "AI-generated creator" label. Filming takes 2 to 4 minutes; if it fails, the review is made without the creator, as before.
+
 ## Music and voiceover
 
 Every generated video gets an original music bed from a Lyria model and a voiceover from a Gemini speech model, both with the server's `GEMINI_API_KEY`. The voice reads the ad's own copy (hook, each step, payoff, closing line), word for word: it can't add claims, and the music sits under it. In Review, the person picks a music mood and a voice, or turns either off; *Auto* follows the template. A caption edited by hand gets its line made again at the next render, and the video never plays a line made from old text. Without a Gemini key the video is silent.

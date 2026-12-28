@@ -29,6 +29,20 @@ export const audioSchema = z.strictObject({
 export type Audio = z.infer<typeof audioSchema>;
 export const NO_AUDIO: Audio = { music: "auto", voice: "auto", bed: null, lines: [] };
 
+/**
+ * Creator review: clips of an AI-generated creator, made on the server. Their phone never faces the camera, so no
+ * app UI is ever generated. `hookSays` and `verdictSays` are what a transcription heard the creator say; the clip's
+ * own voice is used only while that equals the scene's current text, otherwise the voiceover reads it.
+ */
+const clip = z.string().regex(/^photos\/[\w-]+\.mp4$/).nullable();
+export const creatorSchema = z.strictObject({
+  hook: clip.default(null), verdict: clip.default(null), broll: clip.default(null),
+  face: z.string().regex(/^photos\/[\w-]+\.jpg$/).nullable().default(null),
+  hookSays: z.string().max(120).default(""), verdictSays: z.string().max(120).default(""),
+});
+export type Creator = z.infer<typeof creatorSchema>;
+export const NO_CREATOR: Creator = { hook: null, verdict: null, broll: null, face: null, hookSays: "", verdictSays: "" };
+
 export const planSchema = z.strictObject({
   /** Chosen by the person. The model can't change it. */
   template: z.enum(TEMPLATE_IDS).default("steps"),
@@ -80,6 +94,7 @@ export const planSchema = z.strictObject({
   /** The length the person chose; code fits the timing to it. */
   seconds: z.number().int().min(15).max(20).default(18),
   audio: audioSchema.default(NO_AUDIO),
+  creator: creatorSchema.default(NO_CREATOR),
 });
 export type Plan = z.infer<typeof planSchema>;
 export type Step = Plan["steps"][number];

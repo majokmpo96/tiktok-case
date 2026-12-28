@@ -142,6 +142,10 @@ test("app UI is drawn in one file, and the agent can't reach files, uploads or t
   const story = readFileSync("src/video/Story.tsx", "utf8");
   assert.doesNotMatch(story, /\bassets?\b|\.url\b|master|<(img|video|canvas)\b|filter:|mixBlendMode/);
   assert.deepEqual([...story.matchAll(/src=\{([^}]+)\}/g)].map((m) => m[1]), ["files + file", "files + file", "files + file"]);
+  // The creator clips likewise: server-made files only, never an upload or its URL.
+  const creator = readFileSync("src/video/Creator.tsx", "utf8");
+  assert.doesNotMatch(creator, /\bassets?\b|\.url\b|master|<(img|video|canvas)\b|filter:|mixBlendMode/);
+  assert.deepEqual([...creator.matchAll(/src=\{([^}]+)\}/g)].map((m) => m[1]), ["files + file", "files + file", "files + file"]);
   const imports = [...readFileSync("server/agent.ts", "utf8").matchAll(/(?:from|import|require)\s*\(?\s*"([^"]+)"/g)].map((m) => m[1]).sort();
   assert.deepEqual(imports, ["../src/plan", "./lock", "@anthropic-ai/sdk"]);
 });
@@ -153,4 +157,14 @@ test("the app name must come from the brief or the screens, and timing lands on 
   for (const seconds of [15, 18, 20]) assert.ok(Math.abs(totalSeconds(compile(ok, { ...named, seconds }, c)) - seconds) < 0.15, `${seconds}s`);
   assert.equal(compile({ ...ok, app_name: "Resale" }, named, c).brand.name, "Resale");
   assert.equal(compile({ ...ok, app_name: "Resale" }, base, c).brand.name, "Reloop");
+});
+
+test("the creator's own voice is used only when it says the approved line", async () => {
+  const { saysLine } = await import("./creator");
+  assert.ok(saysLine("I tried selling my jacket on Reloop.", "i tried selling my jacket on reloop"));
+  assert.ok(saysLine("Okay, it sold for $45!", "ok it sold for $45") === false, "a changed word is refused");
+  assert.ok(saysLine("so, it sold for 45", "it sold for $45"), "a filler word and the currency sign are fine");
+  assert.ok(!saysLine("it sold for $55", "it sold for $45"), "a changed price is refused");
+  assert.ok(!saysLine("it sold for $45 and it was free and so easy", "it sold for $45"), "added claims are refused");
+  assert.ok(!saysLine("", "it sold for $45"));
 });

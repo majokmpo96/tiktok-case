@@ -2,7 +2,7 @@
 // made from. The model only ever sees the plan's own copy: it can't add words, and it never touches the frames.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { GoogleGenAI } from "@google/genai";
 import { promisify } from "node:util";
 import { planSchema, type Plan } from "../src/plan";
@@ -51,7 +51,7 @@ async function generate(models: string[], text: string, config: object, signal: 
 }
 
 let client: { key: string; ai: GoogleGenAI } | null = null;
-const genai = () => {
+export const genai = () => {
   const key = geminiKey();
   if (client?.key !== key) client = { key, ai: new GoogleGenAI({ apiKey: key, apiVersion: "v1beta", httpOptions: { timeout: 90_000, ...(process.env.GEMINI_BASE_URL ? { baseUrl: process.env.GEMINI_BASE_URL } : {}) } }) };
   return client.ai;
@@ -93,7 +93,7 @@ export async function line(voice: string, text: string, signal: AbortSignal) {
     // Some models send WAV, others raw 16-bit PCM ("audio/L16;rate=24000").
     const pcm = /l16|pcm/i.test(mime), rate = Number(/rate=(\d+)/i.exec(mime)?.[1] ?? 24000);
     const trim = "silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse";
-    await run("ffmpeg", ["-y", "-loglevel", "error", ...(pcm ? ["-f", "s16le", "-ar", String(rate), "-ac", "1"] : []), "-i", src, "-af", `${trim},loudnorm=I=-15:TP=-1.5`, "-ar", "48000", "-ac", "1", "-f", "wav", tmp]);
+    await run("ffmpeg", ["-y", "-loglevel", "error", ...(pcm ? ["-f", "s16le", "-ar", String(rate), "-ac", "1"] : []), "-i", src, "-af", `${trim},loudnorm=I=-15:TP=-1.5`, "-ar", "48000", "-ac", "1", "-f", "wav", tmp]).finally(() => rm(src, { force: true }));
   });
   return { file, seconds: await seconds(abs(file)) };
 }
@@ -106,7 +106,7 @@ async function bed(mood: string, template: string, length: number, signal: Abort
     const prompt = `Instrumental only, no vocals, no lyrics. ${MOOD[mood]}. Background music for a ${want}-second vertical app ad with a voiceover on top: steady energy, no long intro, clean ending.`;
     const { data } = await generate(LYRIA, prompt, {}, signal, "Lyria");
     const src = `${tmp}.in`; await writeFile(src, data);
-    await run("ffmpeg", ["-y", "-loglevel", "error", "-stream_loop", "-1", "-i", src, "-t", String(want), "-af", `afade=t=in:d=0.3,afade=t=out:st=${want - 1.6}:d=1.6,loudnorm=I=-16:TP=-1.5`, "-ar", "48000", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", tmp]);
+    await run("ffmpeg", ["-y", "-loglevel", "error", "-stream_loop", "-1", "-i", src, "-t", String(want), "-af", `afade=t=in:d=0.3,afade=t=out:st=${want - 1.6}:d=1.6,loudnorm=I=-16:TP=-1.5`, "-ar", "48000", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", tmp]).finally(() => rm(src, { force: true }));
   });
   return file;
 }

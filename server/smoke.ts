@@ -33,11 +33,23 @@ const photo = (await sharp(Buffer.from(svg)).png().toBuffer()).toString("base64"
 const tmp = mkdtempSync(path.join(tmpdir(), "smoke-"));
 execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=220:d=1.2", "-ar", "24000", "-ac", "1", "-f", "s16le", path.join(tmp, "v.pcm")]);
 execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:d=25", "-c:a", "libmp3lame", path.join(tmp, "m.mp3")]);
-const speech = readFileSync(path.join(tmp, "v.pcm")).toString("base64"), music = readFileSync(path.join(tmp, "m.mp3")).toString("base64");
+execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=720x1280:r=24:d=6", "-f", "lavfi", "-i", "sine=f=300:d=6", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path.join(tmp, "c.mp4")]);
+const speech = readFileSync(path.join(tmp, "v.pcm")).toString("base64"), music = readFileSync(path.join(tmp, "m.mp3")).toString("base64"), clip = readFileSync(path.join(tmp, "c.mp4")).toString("base64");
+// The video model "says" the line it was asked for; the stand-in transcription hears the last such line.
+let filmed = 0, lastLine = "";
 let photos = 0, voiced = 0, scored = 0;
 const gemini = http.createServer((q, r) => { let body = ""; q.on("data", (c) => (body += c)).on("end", () => {
   r.setHeader("content-type", "application/json");
   // Speech comes through the interactions API, with the tone in speech_metadata (never in the text that is read).
+  if (/\/interactions/.test(q.url ?? "") && /omni/.test(body)) {
+    const req = JSON.parse(body), text = typeof req.input === "string" ? req.input : req.input.find((x: any) => x.type === "text").text;
+    assert.match(text, /screen faces away from the camera/, "the creator's phone never shows a made-up screen");
+    const said = /exactly these words and nothing else: "([^"]*)"/.exec(text); if (said) lastLine = said[1];
+    filmed++;
+    r.end(JSON.stringify({ id: `c${filmed}`, status: "completed", steps: [{ type: "model_output", content: [{ type: "video", mime_type: "video/mp4", data: clip }] }] }));
+    return;
+  }
+  if (/Transcribe the speech/.test(body)) { r.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: lastLine }] } }] })); return; }
   if (/\/interactions/.test(q.url ?? "")) {
     const req = JSON.parse(body || "{}"), input = req.input?.[0];
     assert.ok(input?.annotations?.[0]?.type === "speech_metadata" && !/read this|creator/i.test(input.text), `speech request: ${body.slice(0, 300)}`);
@@ -104,4 +116,24 @@ const pub = await send("POST", `${P}/publish`, { versionId: id, via: "tiktok-bus
 assert.equal(pub.publication.platform, "TikTok"); assert.equal(pub.metrics.demo, true);
 const row = (await get("/api/home")).projects.find((x: any) => x.id === pid);
 assert.equal(row.status, "published"); assert.ok(row.videoSeconds >= 15 && row.renders === 1 && row.iterations >= 1);
-console.log("published and listed", secs()); api.close(); gemini.close(); process.exit(0);
+console.log("published and listed", secs());
+
+if (process.env.EXPECT_PHOTOS !== "0") {
+  // Creator review: the creator says the hook and the verdict in their own voice; the steps keep the real screens.
+  calls = 0;
+  const { id: rid } = await send("POST", "/api/projects", { template: "in-use", sample: true });
+  const R = `/api/projects/${rid}`;
+  await send("POST", `${R}/generate`, {});
+  const g = await wait("the creator review", 300, async () => { const x = await get(R); return x.job?.finishedAt && x; });
+  assert.equal(g.job.error, undefined, g.job.error);
+  const c = g.plan.creator;
+  assert.ok(c.hook && c.verdict && c.broll && c.face, JSON.stringify(g.job.log));
+  assert.equal(c.hookSays, g.plan.hook.text.replace(/["“”]/g, "")); assert.equal(c.verdictSays, g.plan.reward.text);
+  assert.equal(g.plan.audio.lines.length, g.plan.steps.length + 1, "the voiceover skips what the creator says");
+  const { id: rv } = await send("POST", `${R}/render`, { purpose: "audit" });
+  const done = await wait("the creator review audit", 420, async () => { const x = (await get(R)).versions.find((y: any) => y.id === rv); return (x.stage === "done" || x.stage === "error") && x; });
+  assert.equal(done.stage, "done", done.error); assert.equal(done.report.status, "pass", JSON.stringify(done.report.findings));
+  assert.ok(!done.report.checkpoints.some((k: any) => k.label === "Hook"), "the creator hook shows no screen to check");
+  console.log("creator review filmed", filmed, "clips, audited", secs());
+}
+api.close(); gemini.close(); process.exit(0);
