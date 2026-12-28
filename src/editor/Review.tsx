@@ -1,6 +1,7 @@
 import { Player, type PlayerRef } from "@remotion/player";
 import React, { useMemo, useRef, useState } from "react";
-import { FPS, H, W, planSchema, totalSeconds, type Plan } from "../plan";
+import { FPS, H, MUSIC_MOODS, VOICES, W, planSchema, totalSeconds, type Plan } from "../plan";
+import { autoOf, musicOf, voiceOf } from "../sound";
 import type { ProjectView, Version } from "../state";
 import { template } from "../templates";
 import { scenes, stepBeats, totalFrames } from "../timeline";
@@ -49,6 +50,33 @@ function Audit({ p, v, onApprove }: { p: ProjectView; v: Version; onApprove: () 
     </details>
     <p className="note">{template(p.template).name}: {r.checkpoints.length} key moments compared against the original files.</p>
   </div>;
+}
+
+const MOOD_LABEL: Record<string, string> = { upbeat: "Upbeat pop", chill: "Chill lo-fi", cinematic: "Cinematic", off: "No music" };
+const VOICE_LABEL: Record<string, string> = { upbeat: "Upbeat", friendly: "Friendly", warm: "Warm", off: "No voiceover" };
+
+/** Music mood and voice. "Auto" follows the template. Files are made on the server for the current copy. */
+function SoundPanel({ p, plan, working, setProject, fail, flush }: { p: ProjectView; plan: Plan; working: boolean; setProject: (x: ProjectView) => void; fail: (e: unknown) => void; flush: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false), [note, setNote] = useState<string | null>(null);
+  const auto = autoOf(plan.template);
+  const pick = async (music: string, voice: string) => {
+    setBusy(true); setNote(null);
+    try { await flush(); const r = await api<ProjectView & { audioNote: string | null }>(`/api/projects/${p.id}/audio`, json("POST", { music, voice })); setProject(r); setNote(r.audioNote); }
+    catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  const has = !!plan.audio.bed || plan.audio.lines.length > 0;
+  return <section className="block sound">
+    <h3>Music and voiceover</h3>
+    <div className="two">
+      <label>Music<select value={plan.audio.music} disabled={busy || working} onChange={(e) => pick(e.target.value, plan.audio.voice)}>
+        {MUSIC_MOODS.map((m) => <option key={m} value={m}>{m === "auto" ? `Auto · ${MOOD_LABEL[auto.music]}` : MOOD_LABEL[m]}</option>)}</select></label>
+      <label>Voice<select value={plan.audio.voice} disabled={busy || working} onChange={(e) => pick(plan.audio.music, e.target.value)}>
+        {VOICES.map((v) => <option key={v} value={v}>{v === "auto" ? `Auto · ${VOICE_LABEL[auto.voice]}` : VOICE_LABEL[v]}</option>)}</select></label>
+    </div>
+    <p className="note">{busy ? "Making the music and voiceover…"
+      : note ?? (has ? `${musicOf(plan) ? MOOD_LABEL[musicOf(plan)!] : "No music"} · ${voiceOf(plan) ? `${plan.audio.lines.length} voiceover lines` : "no voiceover"}. Unmute the preview to hear it. The voice reads your on-screen copy, word for word.`
+      : musicOf(plan) || voiceOf(plan) ? "Not made yet: it's made when you render, or pick a mood or voice now." : "This video is silent.")}</p>
+  </section>;
 }
 
 function Publish({ p, v, setProject, fail }: { p: ProjectView; v: Version; setProject: (x: ProjectView) => void; fail: (e: unknown) => void }) {
@@ -117,7 +145,8 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
             <li className="done">Screens read</li>
             <li className={job?.log.some((e) => e.kind === "accepted") ? "done" : "now"}>Writing the ad</li>
             <li className={job?.log.some((e) => e.kind === "done" || e.kind === "info") ? "done" : job?.log.some((e) => e.kind === "accepted") ? "now" : ""}>Checking it against the rules</li>
-            {(plan?.hands === "photo" || job?.log.some((e) => e.kind === "info")) && <li className={job?.finishedAt ? "done" : job?.log.some((e) => e.kind === "info") ? "now" : ""}>Filming scenes with Veo and making photos with Gemini{(() => { const m = [...(job?.log ?? [])].reverse().find((e) => /^Photo \d/.test(e.text)); return m ? ` · ${m.text.toLowerCase()}` : ""; })()}</li>}
+            {(plan?.hands === "photo" || job?.log.some((e) => /^(Filming|Photo \d|Realistic hands|No Gemini key on the server, so the hands)/.test(e.text))) && <li className={job?.finishedAt || job?.log.some((e) => /^Making music/.test(e.text)) ? "done" : job?.log.some((e) => /^(Filming|Photo \d|Realistic hands|No Gemini key on the server, so the hands)/.test(e.text)) ? "now" : ""}>Filming scenes with Veo and making photos with Gemini{(() => { const m = [...(job?.log ?? [])].reverse().find((e) => /^Photo \d/.test(e.text)); return m ? ` · ${m.text.toLowerCase()}` : ""; })()}</li>}
+            {job?.log.some((e) => /^Making music/.test(e.text)) && <li className={job?.finishedAt ? "done" : "now"}>Making music with Lyria and a voiceover with Gemini</li>}
           </ol>
           {job?.error && <><p className="error">{job.error}</p><button className="btn go" onClick={again}>Try again</button></>}
         </div>}
@@ -141,6 +170,8 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
         {v && !running(v) && ((v.purpose === "export" || v.id === exporting) && cleared(v) ? <Publish p={p} v={v} setProject={setProject} fail={fail} /> : <Audit p={p} v={v} onApprove={() => api<ProjectView>(`/api/projects/${p.id}/versions/${v.id}/approve`, { method: "POST" }).then(setProject).catch(fail)} />)}
         {v && !running(v) && v.purpose !== "export" && v.id !== exporting && cleared(v) && <button className="btn" onClick={() => renderAs("export")}>Export this version</button>}
         {p.versions.length > 1 && <div className="tabs" aria-label="Versions">{p.versions.map((x) => <button key={x.id} aria-pressed={x.id === v?.id} onClick={() => setShown(x.id)}><i className={x.stage === "error" ? "fail" : x.report?.status ?? ""} />v{x.n}{x.simulate ? " test" : ""}</button>)}</div>}
+
+        {valid && <SoundPanel p={p} plan={plan!} working={working} setProject={setProject} fail={fail} flush={flush} />}
 
         <section className="block">
           <h3>Ask for changes</h3>

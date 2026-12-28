@@ -2,7 +2,11 @@
  *  APP_URL and APP_PASSWORD say which server. Stands in for the Claude API on port 4999 (first a draft with an
  *  invented price, then a valid one) and for Gemini on port 4998 (a photo with a green phone screen). */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
 import http from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import sharp from "sharp";
 
 const url = process.env.APP_URL ?? "http://127.0.0.1:4300", t0 = Date.now();
@@ -25,11 +29,18 @@ const api = http.createServer((q, r) => { q.resume().on("end", () => {
 
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920"><rect width="1080" height="1920" fill="#7a6a5a"/><rect x="230" y="560" width="620" height="1100" rx="60" fill="#c58f6c"/><rect x="270" y="420" width="540" height="1180" rx="56" fill="#111"/><rect x="300" y="450" width="480" height="1120" rx="40" fill="#00ff00"/></svg>`;
 const photo = (await sharp(Buffer.from(svg)).png().toBuffer()).toString("base64");
-let photos = 0;
+// Stand-ins for the speech model (raw 16-bit PCM, as some models send it) and the music model (MP3).
+const tmp = mkdtempSync(path.join(tmpdir(), "smoke-"));
+execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=220:d=1.2", "-ar", "24000", "-ac", "1", "-f", "s16le", path.join(tmp, "v.pcm")]);
+execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:d=25", "-c:a", "libmp3lame", path.join(tmp, "m.mp3")]);
+const speech = readFileSync(path.join(tmp, "v.pcm")).toString("base64"), music = readFileSync(path.join(tmp, "m.mp3")).toString("base64");
+let photos = 0, voiced = 0, scored = 0;
 const gemini = http.createServer((q, r) => { q.resume().on("end", () => {
-  photos++;
   r.setHeader("content-type", "application/json");
-  r.end(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: photo } }] } }] }));
+  const part = /tts/.test(q.url ?? "") ? (voiced++, { mimeType: "audio/L16;codec=pcm;rate=24000", data: speech })
+    : /lyria/.test(q.url ?? "") ? (scored++, { mimeType: "audio/mpeg", data: music })
+    : (photos++, { mimeType: "image/png", data: photo });
+  r.end(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: part }] } }] }));
 }); }).listen(4998, "127.0.0.1");
 
 const get = async (p: string): Promise<any> => (await fetch(url + p, { headers })).json();
@@ -54,13 +65,32 @@ const kinds = job.job.log.map((e: any) => e.kind);
 assert.deepEqual(kinds.slice(0, 3), ["blocked", "accepted", "done"], JSON.stringify(job.job.log));
 if (fresh.plan.hands === "photo") { assert.equal(job.plan.photos.length, job.plan.steps.length + 1, JSON.stringify(job.job.log)); assert.ok(photos >= job.plan.photos.length); }
 assert.equal(job.iterations.length, 1); assert.ok(job.iterations[0].seconds > 0); console.log("generated", job.plan.photos.length, "photos", secs());
+if (process.env.EXPECT_PHOTOS !== "0") {
+  // Music and one voiceover line per scene, made for the copy the agent wrote.
+  assert.match(job.plan.audio.bed ?? "", /^audio\/music-cinematic-/, JSON.stringify(job.job.log));
+  assert.equal(job.plan.audio.lines.length, job.plan.steps.length + 3, JSON.stringify(job.plan.audio));
+  assert.ok(job.plan.audio.lines.every((l: any) => /^audio\/voice-warm-/.test(l.file) && l.seconds > 0.5));
+  assert.equal((await fetch(`${url}/files/${job.plan.audio.lines[0].file}`, { headers })).status, 200);
+  const quiet = await send("POST", `${P}/audio`, { music: "upbeat", voice: "off" });
+  assert.equal(quiet.plan.audio.lines.length, 0); assert.match(quiet.plan.audio.bed, /^audio\/music-upbeat-/);
+  const back = await send("POST", `${P}/audio`, { music: "auto", voice: "auto" });
+  assert.equal(back.plan.audio.lines.length, job.plan.steps.length + 3); assert.equal(voiced, job.plan.steps.length + 3, "voice lines are cached");
+  console.log("music and voiceover", scored, "tracks", voiced, "lines", secs());
+}
 const { id } = await send("POST", `${P}/render`, { purpose: "audit" });
 const v = await wait("the design audit", 420, async () => { const x = (await get(P)).versions.find((y: any) => y.id === id); return (x.stage === "done" || x.stage === "error") && x; });
 assert.equal(v.stage, "done", v.error); assert.equal(v.report.status, "pass", JSON.stringify(v.report.findings)); console.log("rendered and audited", secs());
 const again = await send("POST", `${P}/render`, { purpose: "export" });
 assert.deepEqual(again, { id, reused: true });
 const video = await fetch(`${url}${P}/versions/${id}/download`, { headers });
-assert.equal(video.status, 200); assert.ok((await video.arrayBuffer()).byteLength > 200_000); console.log("exported", secs());
+assert.equal(video.status, 200);
+const mp4 = Buffer.from(await video.arrayBuffer()); assert.ok(mp4.byteLength > 200_000);
+if (process.env.EXPECT_PHOTOS !== "0") {
+  execFileSync("sh", ["-c", `cat > ${tmp}/out.mp4`], { input: mp4 });
+  const streams = execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", `${tmp}/out.mp4`]).toString();
+  assert.match(streams, /audio/, "the exported MP4 has sound");
+}
+console.log("exported", secs());
 await send("POST", "/api/integrations/tiktok", { connect: true });
 const pub = await send("POST", `${P}/publish`, { versionId: id, via: "tiktok-business" });
 assert.equal(pub.publication.platform, "TikTok"); assert.equal(pub.metrics.demo, true);

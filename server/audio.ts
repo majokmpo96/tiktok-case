@@ -1,0 +1,99 @@
+// Music (a Lyria music model) and voiceover (a Gemini speech model) for a plan. Files are cached by what they were
+// made from. The model only ever sees the plan's own copy: it can't add words, and it never touches the frames.
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { promisify } from "node:util";
+import { planSchema, type Plan } from "../src/plan";
+import { musicOf, spoken, voiceOf } from "../src/sound";
+import { totalSeconds } from "../src/plan";
+import { abs, once } from "./media";
+import { geminiKey, PhotoFailed, refusal } from "./photos";
+
+const run = promisify(execFile);
+const ENDPOINT = process.env.GEMINI_BASE_URL ?? "https://generativelanguage.googleapis.com";
+const list = (env: string | undefined, fallback: string[]) => (env?.trim() ? [env.trim()] : fallback);
+const TTS = list(process.env.GEMINI_TTS_MODEL, ["gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"]);
+const LYRIA = list(process.env.GEMINI_MUSIC_MODEL, ["lyria-3-clip-preview", "lyria-4"]);
+export class AudioFailed extends PhotoFailed {}
+
+/** Gemini's prebuilt voices, and how each one is asked to read. */
+const VOICE: Record<string, { name: string; style: string }> = {
+  upbeat: { name: "Puck", style: "Read this like an excited creator talking to camera, casual and quick" },
+  friendly: { name: "Achird", style: "Read this like a friendly creator explaining a quick tip, clear and relaxed" },
+  warm: { name: "Sulafat", style: "Read this warmly, like telling a short personal story" },
+};
+const MOOD: Record<string, string> = {
+  upbeat: "Upbeat modern pop beat, 118 bpm, bright plucks, punchy drums, confident and fun",
+  chill: "Chill lo-fi hip hop groove, 90 bpm, soft keys, warm bass, relaxed and focused",
+  cinematic: "Emotional cinematic build, starts quiet and thoughtful with soft piano, lifts into a hopeful uplifting beat",
+};
+const hash = (...parts: string[]) => createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 20);
+
+async function generate(models: string[], text: string, config: object, signal: AbortSignal, what: string): Promise<{ data: Buffer; mime: string }> {
+  let last = "";
+  for (const model of models) {
+    const r = await fetch(`${ENDPOINT}/v1beta/models/${model}:generateContent`, {
+      method: "POST", signal,
+      headers: { "content-type": "application/json", "x-goog-api-key": geminiKey() },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text }] }], generationConfig: { responseModalities: ["AUDIO"], ...config } }),
+    });
+    if (r.status === 404) { last = `Model ${model} isn't available`; continue; }
+    if ((r.status === 429 || r.status === 400) && model !== models[models.length - 1]) { last = await refusal(r, what).catch((e: Error) => e.message); continue; }
+    if (!r.ok) await refusal(r, what);
+    const body: any = await r.json();
+    const part = body.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data);
+    if (!part) { last = `${what} returned no audio`; continue; }
+    return { data: Buffer.from(part.inlineData.data, "base64"), mime: String(part.inlineData.mimeType ?? "") };
+  }
+  throw new AudioFailed(`${last}.`);
+}
+
+const seconds = async (file: string) => Number((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file])).stdout.trim()) || 0;
+
+/** One spoken line, trimmed of silence at both ends, as 48 kHz mono WAV. */
+async function line(voice: string, text: string, signal: AbortSignal) {
+  const v = VOICE[voice], file = `audio/voice-${voice}-${hash("v1", v.name, v.style, text)}.wav`;
+  await once(file, async (tmp) => {
+    const { data, mime } = await generate(TTS, `${v.style}: ${text}`, { speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: v.name } } } }, signal, "Gemini speech");
+    const src = `${tmp}.in`; await writeFile(src, data);
+    // Some models send WAV, others raw 16-bit PCM ("audio/L16;rate=24000").
+    const pcm = /l16|pcm/i.test(mime), rate = Number(/rate=(\d+)/i.exec(mime)?.[1] ?? 24000);
+    const trim = "silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse";
+    await run("ffmpeg", ["-y", "-loglevel", "error", ...(pcm ? ["-f", "s16le", "-ar", String(rate), "-ac", "1"] : []), "-i", src, "-af", `${trim},loudnorm=I=-15:TP=-1.5`, "-ar", "48000", "-ac", "1", "-f", "wav", tmp]);
+  });
+  return { file, seconds: await seconds(abs(file)) };
+}
+
+/** An instrumental bed a little longer than the ad, faded out at its end. */
+async function bed(mood: string, template: string, length: number, signal: AbortSignal) {
+  const want = Math.ceil(length) + 1;
+  const file = `audio/music-${mood}-${hash("m1", MOOD[mood], template, String(want))}.mp3`;
+  await once(file, async (tmp) => {
+    const prompt = `Instrumental only, no vocals, no lyrics. ${MOOD[mood]}. Background music for a ${want}-second vertical app ad with a voiceover on top: steady energy, no long intro, clean ending.`;
+    const { data } = await generate(LYRIA, prompt, {}, signal, "Lyria");
+    const src = `${tmp}.in`; await writeFile(src, data);
+    await run("ffmpeg", ["-y", "-loglevel", "error", "-stream_loop", "-1", "-i", src, "-t", String(want), "-af", `afade=t=in:d=0.3,afade=t=out:st=${want - 1.6}:d=1.6,loudnorm=I=-16:TP=-1.5`, "-ar", "48000", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", tmp]);
+  });
+  return file;
+}
+
+/** The plan with its music and voiceover made for its current copy and choices. Throws AudioFailed. */
+export async function audioFor(plan: Plan, onStep: (text: string) => void = () => {}): Promise<Plan> {
+  if (!geminiKey()) throw new AudioFailed("No Gemini key on the server, so this video has no music or voiceover.");
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 150_000);
+  try {
+    const mood = musicOf(plan), voice = voiceOf(plan), lines = voice ? spoken(plan) : [];
+    const [file, made] = await Promise.all([
+      mood ? bed(mood, plan.template, totalSeconds(plan), ctrl.signal).then((f) => (onStep("Music ready"), f)) : null,
+      Promise.all(lines.map(async (l) => ({ ...l, ...(await line(voice!, l.text, ctrl.signal)) }))).then((x) => (lines.length && onStep("Voiceover ready"), x)),
+    ]);
+    return planSchema.parse({ ...plan, audio: { ...plan.audio, bed: file, lines: made } });
+  } catch (e) {
+    ctrl.abort();
+    if (e instanceof PhotoFailed) throw e instanceof AudioFailed ? e : new AudioFailed(e.message);
+    if ((e as Error).name === "AbortError") throw new AudioFailed("Making the music and voiceover took too long.");
+    console.error(e);
+    throw new AudioFailed("The music and voiceover couldn't be made.");
+  } finally { clearTimeout(timer); }
+}

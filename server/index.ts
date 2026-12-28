@@ -9,7 +9,9 @@ import multer from "multer";
 import sharp from "sharp";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import { TEMPLATE_IDS, planSchema, totalSeconds, type Asset, type Plan, type TemplateId } from "../src/plan";
+import { MUSIC_MOODS, NO_AUDIO, TEMPLATE_IDS, VOICES, planSchema, totalSeconds, type Asset, type Plan, type TemplateId } from "../src/plan";
+import { audioReady } from "../src/sound";
+import { AudioFailed, audioFor } from "./audio";
 import type { Home, Integration, Iteration, Job, Project, ProjectView, Status, Summary, Version } from "../src/state";
 import { template as templateInfo } from "../src/templates";
 import { AgentFailed, liveClient, runAgent } from "./agent";
@@ -76,7 +78,7 @@ if (process.env.APP_PASSWORD) {
   });
 }
 // Only screens and audit evidence are public. Finished videos leave through the gated download route alone.
-app.use("/files", (q, r, next) => (/^\/assets\/[\w.-]+$|^\/photos\/[\w-]+\.(jpg|mp4)$|^\/stock\/[\w-]+\.(jpg|mp4)$|^\/versions\/[\w-]+\/\d+-\d+-(expected|actual)\.png$/.test(q.path) ? next() : void r.sendStatus(404)));
+app.use("/files", (q, r, next) => (/^\/assets\/[\w.-]+$|^\/photos\/[\w-]+\.(jpg|mp4)$|^\/stock\/[\w-]+\.(jpg|mp4)$|^\/audio\/(music|voice)-[\w-]+\.(mp3|wav)$|^\/versions\/[\w-]+\/\d+-\d+-(expected|actual)\.png$/.test(q.path) ? next() : void r.sendStatus(404)));
 app.use("/files/stock", express.static(STOCK_DIR, { index: false, dotfiles: "deny", maxAge: "1h" }));
 app.use("/files", express.static(DATA, { index: false, dotfiles: "deny", maxAge: "1h" }));
 
@@ -116,7 +118,7 @@ const blank = (name: string, template: TemplateId, accent?: string | null): Plan
   brand: { name: name.slice(0, 30), primary: accent ?? "#E8472B", ink: "#161616", stage: "#EDEDED" },
   hook: { text: "Your hook goes here", duration: 3 },
   steps: [], reward: { text: "Done!", subtext: "", effect: "confetti", assetId: null, duration: 3 },
-  cta: { text: "Try it today", button: "Download", color: accent ?? "#E8472B", duration: 3 }, brief: "", seconds: 18,
+  cta: { text: "Try it today", button: "Download", color: accent ?? "#E8472B", duration: 3 }, brief: "", seconds: 18, audio: { ...NO_AUDIO },
 });
 /** Brand colours come only from the person's files: the palette read from screens and guidelines. */
 async function applyPalette(p: Project) {
@@ -127,7 +129,10 @@ async function applyPalette(p: Project) {
 const newStep = (a: Asset, n: number) => ({ id: `s${Date.now()}${n}`, assetId: a.id, caption: "Describe this step", duration: Math.max(2.4, Math.min(3.2, a.duration ?? 3.2)), tap: a.suggestedTap, motion: "zoom" as const, trimStart: 0 });
 
 const checkPlan = (p: Project, body: unknown): Plan => {
-  const plan = { ...planSchema.parse(body), brief: p.brief ?? p.plan?.brief ?? "", seconds: p.seconds ?? p.plan?.seconds ?? 18 };
+  const parsed = planSchema.parse(body);
+  // The person picks the music and voice; the files are only ever the ones the server made.
+  const audio = { ...parsed.audio, bed: p.plan?.audio.bed ?? null, lines: p.plan?.audio.lines ?? [] };
+  const plan = { ...parsed, audio, brief: p.brief ?? p.plan?.brief ?? "", seconds: p.seconds ?? p.plan?.seconds ?? 18 };
   if (plan.template !== p.template) throw new BadInput("Change the template from the template picker.");
   if (p.palette?.length) for (const c of [plan.brand.primary, plan.brand.ink, plan.brand.stage, plan.cta.color]) if (!p.palette.includes(c.toUpperCase())) throw new BadInput("Pick colours from your screens and brand guidelines.");
   for (const id of [...plan.steps.map((s) => s.assetId), plan.reward.assetId]) if (id && !p.assets[id]) throw new BadInput("A step uses a screen that no longer exists.");
@@ -281,6 +286,18 @@ async function withPhotos(plan: Plan, job: Job): Promise<Plan> {
   }
 }
 
+/** Music and voiceover for the plan's current copy. On failure the video stays silent and the log says why. */
+async function withAudio(plan: Plan, log: (text: string) => void): Promise<Plan> {
+  if (audioReady(plan)) return plan;
+  log("Making music with Lyria and a voiceover with Gemini…");
+  try { return await audioFor(plan, log); }
+  catch (e) {
+    if (!(e instanceof AudioFailed)) console.error(e);
+    log(`No audio: ${e instanceof AudioFailed ? e.message : "the music and voiceover failed."}`);
+    return { ...plan, audio: { ...plan.audio, bed: null, lines: [] } };
+  }
+}
+
 /* ---------- Generate: the agent writes the ad, or the template's placeholders fill it without a key ---------- */
 const GUIDANCE: Record<TemplateId, string> = {
   steps: "The hook promises a result in the form 'How to <result>', for example 'How to sell clothes you never wear'. Captions are short instructions, like 'Snap a photo'. Use 3 steps when the screens allow it.",
@@ -299,7 +316,7 @@ app.post("/api/projects/:id/generate", async (q, r) => {
   if (busy(p)) throw new BadInput("Wait for the current job to finish.");
   const started = Date.now(), job: Job = (p.job = { kind: "generate", startedAt: now(), log: [] });
   const record = async (draft: Plan, byAgent: boolean, note?: string) => {
-    const plan = await withPhotos(draft, job);
+    const plan = await withAudio(await withPhotos(draft, job), (text) => job.log.push({ kind: "info", text }));
     const extra = plan.hands !== draft.hands ? " Realistic hands couldn't be made, so this version uses illustrated hands." : "";
     const it: Iteration = { n: p.iterations.length + 1, at: now(), kind: p.iterations.length ? (request ? "changes" : "generated") : "generated", request: request || undefined, plan, seconds: (Date.now() - started) / 1000, byAgent, note: (note ?? "") + extra || undefined };
     p.iterations.push(it); p.plan = plan;
@@ -363,11 +380,25 @@ async function produce(p: Project, v: Version, assets: Record<string, Asset>) {
 }
 const cleared = (v: Version) => v.stage === "done" && !v.simulate && (v.report?.status === "pass" || (v.report?.status === "review" && v.approved));
 
+app.post("/api/projects/:id/audio", async (q, r) => {
+  const p = find(q.params.id);
+  const { music, voice } = z.strictObject({ music: z.enum(MUSIC_MOODS), voice: z.enum(VOICES) }).parse(q.body ?? {});
+  if (!p.plan || !p.plan.steps.length) throw new BadInput("Generate the video first.");
+  if (busy(p)) throw new BadInput("Wait for the current job to finish.");
+  const notes: string[] = [];
+  p.plan = await withAudio({ ...p.plan, audio: { ...p.plan.audio, music, voice } }, (t) => notes.push(t));
+  await touch(p);
+  const failed = notes.find((n) => n.startsWith("No audio:"));
+  r.json({ ...view(p), audioNote: failed ?? null });
+});
+
 app.post("/api/projects/:id/render", async (q, r) => {
   const p = find(q.params.id);
   const { purpose, simulate } = z.strictObject({ purpose: z.enum(["audit", "export"]), simulate: z.enum(DAMAGES).nullable().default(null) }).parse(q.body ?? {});
   if (!p.plan || !p.plan.steps.length) throw new BadInput("Generate the video first.");
   if (busy(p)) throw new BadInput("Wait for the current job to finish.");
+  // Copy edited by hand since the audio was made gets its voiceover made again (cached lines come back at once).
+  if (!audioReady(p.plan)) { p.plan = await withAudio(p.plan, (t) => console.log(`[${p.id}] ${t}`)); await touch(p); }
   const plan = checkPlan(p, p.plan);
   // Export reuses an audited render of exactly this plan.
   const ready = !simulate && p.versions.find((v) => same(v.plan, plan) && cleared(v));

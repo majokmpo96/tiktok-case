@@ -60,3 +60,9 @@ The template previews and the story sample use media made once with Gemini (phot
 2. Open **Actions → Make preview media → Run workflow**. It makes what's missing in `demo/media`, redraws the sample app's screens with the product photos, renders `public/previews`, and commits them. Tick *force* to make everything again.
 
 In real projects, the story format films its two opening scenes with Veo (2 to 4 minutes) and falls back to Gemini photos if Veo fails. Set `STORY_VIDEO=0` on the server to use photos only.
+
+## Music and voiceover
+
+Every generated video gets an original music bed from a Lyria model and a voiceover from a Gemini speech model, both with the server's `GEMINI_API_KEY`. The voice reads the ad's own copy (hook, each step, payoff, closing line), word for word: it can't add claims, and the music sits under it. In Review, the person picks a music mood and a voice, or turns either off; *Auto* follows the template. A caption edited by hand gets its line made again at the next render, and the video never plays a line made from old text. Without a Gemini key the video is silent.
+
+`GEMINI_TTS_MODEL` and `GEMINI_MUSIC_MODEL` pick other models. **Actions → Probe audio models** tries the key's music and voice models once and keeps what they return on the `media-debug` branch.

@@ -12,6 +12,7 @@ import {
 import { HandBack, Thumb } from "./Hand";
 import { PhotoBackdrop, TapRing } from "./Photo";
 import { Backdrop, StoryShot } from "./Story";
+import { Soundtrack } from "./Sound";
 import { LockedScreen } from "./LockedScreen";
 
 export type AdProps = {
@@ -413,6 +414,7 @@ export const Ad: React.FC<AdProps> = (p) => {
       {tpl === "steps" && stockBg(p) && <Backdrop files={p.files ?? "/files/"} file={stockBg(p)!} dim={0.2} />}
       {scenes(p.plan).map((s, i) => <Sequence key={i} from={s.from} durationInFrames={s.frames}>{scene(s)}</Sequence>)}
       {tpl === "in-use" && <SpeedOverlay p={p} />}
+      {p.plan.audio && <Soundtrack plan={p.plan} files={p.files ?? "/files/"} />}
     </AbsoluteFill>
   );
 };

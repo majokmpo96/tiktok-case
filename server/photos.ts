@@ -108,7 +108,7 @@ export function prompt(skin: Skin, setting: string, caption: string) {
 }
 
 /** Any 400/401/403/429/other answer from Google, in words a person can act on. */
-async function refusal(r: Response, what: string): Promise<never> {
+export async function refusal(r: Response, what: string): Promise<never> {
   const body = await r.text().catch(() => "");
   if (/API key|PERMISSION|UNAUTHENTICATED/i.test(body)) throw new PhotoFailed("The Gemini API key was rejected. Check GEMINI_API_KEY.");
   // Google's own words (no key in them) say which quota: a "limit: 0" means the key has no free quota for this model.

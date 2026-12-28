@@ -12,6 +12,23 @@ export type TemplateId = (typeof TEMPLATE_IDS)[number];
 export const SKINS = { light: ["#F6D3BC", "#E2B193"], medium: ["#D9A47E", "#BE8862"], tan: ["#B07A52", "#93613D"], deep: ["#6E4530", "#553322"] } as const;
 export type Skin = keyof typeof SKINS;
 
+/** Music moods and voices the person can pick. "auto" lets the template choose. Files are made on the server, never by the model. */
+export const MUSIC_MOODS = ["auto", "upbeat", "chill", "cinematic", "off"] as const;
+export const VOICES = ["auto", "upbeat", "friendly", "warm", "off"] as const;
+export const audioSchema = z.strictObject({
+  music: z.enum(MUSIC_MOODS).default("auto"),
+  voice: z.enum(VOICES).default("auto"),
+  /** Music bed made by a music model. Null: no music. */
+  bed: z.string().regex(/^audio\/[\w-]+\.mp3$/).nullable().default(null),
+  /** One voiceover clip per spoken scene, for exactly the text it was made from. */
+  lines: z.array(z.strictObject({
+    scene: z.number().int().min(0).max(12), text: z.string().max(80),
+    file: z.string().regex(/^audio\/[\w-]+\.wav$/), seconds: z.number().min(0).max(20),
+  })).max(10).default([]),
+});
+export type Audio = z.infer<typeof audioSchema>;
+export const NO_AUDIO: Audio = { music: "auto", voice: "auto", bed: null, lines: [] };
+
 export const planSchema = z.strictObject({
   /** Chosen by the person. The model can't change it. */
   template: z.enum(TEMPLATE_IDS).default("steps"),
@@ -62,6 +79,7 @@ export const planSchema = z.strictObject({
   brief: z.string().max(2000).default(""),
   /** The length the person chose; code fits the timing to it. */
   seconds: z.number().int().min(15).max(20).default(18),
+  audio: audioSchema.default(NO_AUDIO),
 });
 export type Plan = z.infer<typeof planSchema>;
 export type Step = Plan["steps"][number];
