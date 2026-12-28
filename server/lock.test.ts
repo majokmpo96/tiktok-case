@@ -178,6 +178,16 @@ test("the creator's own voice is used only when it says the approved line", asyn
   assert.ok(saysLine("so, it sold for 45", "it sold for $45"), "a filler word and the currency sign are fine");
   assert.ok(!saysLine("it sold for $55", "it sold for $45"), "a changed price is refused");
   assert.ok(!saysLine("it sold for $45 and it was free and so easy", "it sold for $45"), "added claims are refused");
+  const { saysScript, readHeard, uncheckedOk } = await import("./creator");
+  const script = "i tried writing up a brake job without a clipboard car's here, new work order joe just asks for the plate squeaky brakes, all written down";
+  assert.ok(saysScript("I tried writing up a break job without a clipboard. Cars here. New work order. Jo just asks for the plate. Squeaky breaks, all written down.", script), "misheard words keep her voice");
+  assert.ok(!saysScript("Quote sent and Mike signed it for $90.", "quote sent, and mike signed it"), "an added price is refused");
+  assert.ok(!saysScript("Order your food today with our app and save time.", script), "another script is refused");
+  assert.deepEqual(readHeard("CLEAN\nI tried it."), { said: "I tried it.", clean: true });
+  assert.deepEqual(readHeard("CLEAN: I tried it."), { said: "I tried it.", clean: true });
+  assert.deepEqual(readHeard("MIXED\n\nI tried\nit."), { said: "I tried it.", clean: false });
+  assert.deepEqual(readHeard("I tried it."), { said: "I tried it.", clean: false });
+  assert.ok(uncheckedOk(script) && !uncheckedOk("it sold for $45"), "an unchecked take is kept only without numbers");
   assert.ok(!saysLine("", "it sold for $45"));
 });
 

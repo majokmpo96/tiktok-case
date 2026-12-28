@@ -85,8 +85,12 @@ async function heard(wav: string, signal: AbortSignal): Promise<{ said: string; 
   if (!r?.ok) return { said: "", clean: false };
   const j: any = await r.json().catch(() => null);
   spendListen("Checking her line", HEAR, j?.usageMetadata);
-  const [first = "", ...rest] = String(j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "").trim().split("\n");
-  return { said: rest.join(" ").trim(), clean: /^\W*CLEAN\b/i.test(first) };
+  return readHeard(String(j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? ""));
+}
+/** The words and the CLEAN or MIXED mark from a transcription, whether the mark has a line of its own, shares one with the words, or is missing. */
+export function readHeard(text: string): { said: string; clean: boolean } {
+  const t = text.trim(), mark = /^\W*(CLEAN|MIXED)\b\W*/i.exec(t);
+  return { said: (mark ? t.slice(mark[0].length) : t).replace(/\s+/g, " ").trim(), clean: mark?.[1].toUpperCase() === "CLEAN" };
 }
 
 /** Whether a phone or camera can be seen in a take: the shot is her phone's own camera, so it never may. Unsure counts as no. */
@@ -175,14 +179,29 @@ export function saysLine(said: string, line: string) {
   return heardInOrder(got, want) === want.length;
 }
 /**
- * A whole take says the script: nearly every word in order (a transcription can miss a word), every number and price
- * exactly as written, and nothing much added.
+ * A whole take says the script: every number and price exactly as written, nothing much added, and most words in order.
+ * A transcription mishears words ("brake" and "break"), so a few may differ; her face is on screen saying them, and a
+ * stand-in voice over her lips is worse than a word heard differently. The claims are the numbers, and those must match.
  */
 export function saysScript(said: string, script: string) {
   const want = wordsOf(script), got = wordsOf(said), nums = (w: string[]) => w.filter((x) => /\d/.test(x)).join(" ");
   if (!want.length || got.length > want.length * 1.25 + 3 || nums(got) !== nums(want)) return false;
-  return heardInOrder(got, want) >= Math.ceil(want.length * 0.85);
+  return matched(got, want) >= Math.ceil(want.length * 0.7);
 }
+/** How many of `want`'s words are heard in order when some may be misheard or missing: the longest common run of words. */
+function matched(got: string[], want: string[]) {
+  const m = got.length, n = want.length, best = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let j = m - 1; j >= 0; j--) for (let i = n - 1; i >= 0; i--) {
+    let v = Math.max(best[j + 1][i], best[j][i + 1]);
+    if (got[j] === want[i]) v = Math.max(v, 1 + best[j + 1][i + 1]);
+    if (j + 1 < m && got[j] + got[j + 1] === want[i]) v = Math.max(v, 1 + best[j + 2][i + 1]);
+    if (i + 1 < n && want[i] + want[i + 1] === got[j]) v = Math.max(v, 2 + best[j + 1][i + 2]);
+    best[j][i] = v;
+  }
+  return best[0][0];
+}
+/** A take whose words couldn't be heard at all (the check failed): her voice is kept unless the script makes a claim with a number. */
+export const uncheckedOk = (script: string) => !wordsOf(script).some((w) => /\d/.test(w));
 
 type Line = { scene: number; text: string; type: string };
 /** A filmed take: where each of its lines is said (seconds into the take), and whether its words were heard as written. */
@@ -251,8 +270,10 @@ async function take(n: number, lines: Line[], plan: Plan, image: Buffer | null, 
     console.log(`Take ${n + 1}: ${lines.map((l, i) => `“${l.text}” ${parts[i][0].toFixed(2)}–${parts[i][1].toFixed(2)}s`).join(", ")}`);
     let h = await heard(abs(voice), signal);
     if (!h.said) h = await heard(abs(voice), signal);
-    const ok = saysScript(h.said, lines.map((l) => l.text).join(" "));
-    if (!ok) console.log(`Take ${n + 1} is not used for her voice: heard “${h.said}”`);
+    const wanted = lines.map((l) => l.text).join(" ");
+    const ok = h.said ? saysScript(h.said, wanted) : uncheckedOk(wanted);
+    if (!h.said) console.log(`Take ${n + 1}: her words couldn't be checked; ${ok ? "her voice is kept, since the lines have no number or price" : "a number or price can't be confirmed, so a similar voice reads them"}`);
+    else if (!ok) console.log(`Take ${n + 1} is not used for her voice: heard “${h.said}”`);
     else if (!h.clean) console.log(`Take ${n + 1}: some other sound was heard under her voice`);
     return { file, voice: voice, length, ok, lines: lines.map((l, i) => ({ ...l, a: parts[i][0], b: parts[i][1] })) };
   }
