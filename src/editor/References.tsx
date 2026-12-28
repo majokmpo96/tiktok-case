@@ -15,6 +15,14 @@ export const SPECS = {
 type Props = { p: ProjectView; plan: Plan | null; edit: (plan: Plan) => void; setProject: (p: ProjectView) => void; fail: (e: unknown) => void; flush: () => Promise<void> };
 
 export function References({ p, plan, edit, setProject, fail, flush }: Props) {
+  // formats-close: the "Check allowed formats" popover closes with Esc or a click elsewhere.
+  React.useEffect(() => {
+    const shut = (e: Event) => document.querySelectorAll<HTMLDetailsElement>("details.formats[open]").forEach((d) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !d.contains(e.target as Node)) d.open = false;
+    });
+    addEventListener("keydown", shut); addEventListener("click", shut);
+    return () => { removeEventListener("keydown", shut); removeEventListener("click", shut); };
+  }, []);
   const [over, setOver] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [link, setLink] = useState("");
@@ -51,14 +59,18 @@ export function References({ p, plan, edit, setProject, fail, flush }: Props) {
           <select aria-label="Change template" value={p.template} onChange={(e) => setTemplate(e.target.value as TemplateId)}>{TEMPLATE_IDS.map((t) => <option key={t} value={t}>{TEMPLATES.find((x) => x.id === t)!.name}</option>)}</select></p>
       </div>
 
-      <section className="specs" aria-label="File requirements">
-        {([["Screenshots", SPECS.screenshots], ["Screen recordings", SPECS.recordings], ["Each upload", SPECS.upload], ["Brand guidelines", SPECS.guidelines], ["Your video", SPECS.output]] as const).map(([h, list]) => (
-          <div key={h}><h4>{h}</h4><ul>{list.map((x) => <li key={x}>{x}</li>)}</ul></div>
-        ))}
-      </section>
-
       <section className="block">
-        <h3>App screens and recordings</h3>
+        <div className="block-head">
+          <h3>App screens and recordings</h3>
+          <details className="formats">
+            <summary>Check allowed formats</summary>
+            <section className="specs" aria-label="File requirements">
+              {([["Screenshots", SPECS.screenshots], ["Screen recordings", SPECS.recordings], ["Each upload", SPECS.upload], ["Brand guidelines", SPECS.guidelines], ["Your video", SPECS.output]] as const).map(([h, list]) => (
+                <div key={h}><h4>{h}</h4><ul>{list.map((x) => <li key={x}>{x}</li>)}</ul></div>
+              ))}
+            </section>
+          </details>
+        </div>
         <label className={`drop ${over ? "over" : ""}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); upload(e.dataTransfer.files); }}>
           <b>{uploading ? "Reading your screens…" : "Drop files here or click to choose"}</b>PNG, JPG, WebP, MP4, MOV or WebM · up to 200 MB each · up to 10 at a time
           <input type="file" multiple accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm" disabled={uploading} onChange={(e) => { upload(e.target.files); e.target.value = ""; }} />
