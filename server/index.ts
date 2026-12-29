@@ -372,7 +372,10 @@ async function withPhotos(plan: Plan, job: Job): Promise<Plan> {
     } catch (e) {
       if (!(e instanceof PhotoFailed)) console.error(e);
       why = e instanceof PhotoFailed ? e.message : "the photos failed.";
-      job.log.push({ kind: "info", text: attempt === 1 ? `Photos: ${why} Trying once more…` : `Photos: ${why}` });
+      // Each photo already had four tries at a clean screen: another round would only pay for the same misses.
+      const again = attempt === 1 && !/upright phone screen|refused|rejected|402|spending cap|billing|quota/i.test(why);
+      job.log.push({ kind: "info", text: again ? `Photos: ${why} Trying once more…` : `Photos: ${why}` });
+      if (!again) break;
     }
   }
   throw new PhotoFailed(`The realistic photos couldn't be made: ${why} Try again, or turn off realistic hands in References.`);

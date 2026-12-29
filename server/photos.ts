@@ -169,6 +169,7 @@ export function prompt(skin: Skin, setting: string, caption: string) {
     caption ? `The moment: ${caption}.` : "",
     "The phone faces the camera straight on, not tilted, filling about half the height of the frame, centred.",
     "The phone's screen is completely blank, solid pure chroma-key green #00FF00, evenly lit, no reflections, no glare, no icons, no text, no notch content.",
+    "Nothing else in the photo is bright green.",
     "Fingers wrap around the sides and back of the phone only; no finger or thumb covers any part of the green screen.",
     "No faces, no logos, no text anywhere in the image. Natural skin texture, realistic lighting, 9:16.",
   ].filter(Boolean).join(" ");
@@ -209,12 +210,42 @@ export async function callGemini(text: string, signal: AbortSignal, aspectRatio 
   throw new PhotoFailed(`${last}. Set GEMINI_IMAGE_MODEL to an image model your key can use.`);
 }
 
-/** Finds the green screen. Returns null unless it is one clean, upright, phone-shaped rectangle. */
+/**
+ * Finds the green screen: the largest connected patch of chroma green, which must be one clean, upright, phone-shaped
+ * rectangle that it fills. Other green things in the scene (a tool cabinet, a plant) are ignored unless they touch it.
+ */
 export function findScreen(px: Buffer, w: number, h: number) {
   const green = (i: number) => { const r = px[i], g = px[i + 1], b = px[i + 2]; return g > 120 && g > r * 1.5 && g > b * 1.5; };
+  // A coarse grid of 8 px cells, each green when most of its pixels are.
+  const C = 8, gw = Math.floor(w / C), gh = Math.floor(h / C), cell = new Uint8Array(gw * gh);
+  for (let cy = 0; cy < gh; cy++) for (let cx = 0; cx < gw; cx++) {
+    let n = 0;
+    for (let y = cy * C; y < cy * C + C; y += 2) for (let x = cx * C; x < cx * C + C; x += 2) if (green((y * w + x) * 3)) n++;
+    if (n >= 10) cell[cy * gw + cx] = 1;
+  }
+  // The largest connected patch of green cells.
+  const seen = new Int32Array(gw * gh).fill(-1);
+  let best = { size: 0, x0: 0, y0: 0, x1: 0, y1: 0 };
+  const stack: number[] = [];
+  for (let start = 0; start < cell.length; start++) {
+    if (!cell[start] || seen[start] >= 0) continue;
+    const cur = { size: 0, x0: gw, y0: gh, x1: 0, y1: 0 };
+    stack.push(start); seen[start] = start;
+    while (stack.length) {
+      const k = stack.pop()!, cx = k % gw, cy = (k - cx) / gw;
+      cur.size++; cur.x0 = Math.min(cur.x0, cx); cur.x1 = Math.max(cur.x1, cx); cur.y0 = Math.min(cur.y0, cy); cur.y1 = Math.max(cur.y1, cy);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = cx + dx, ny = cy + dy, nk = ny * gw + nx;
+        if (nx >= 0 && ny >= 0 && nx < gw && ny < gh && cell[nk] && seen[nk] < 0) { seen[nk] = start; stack.push(nk); }
+      }
+    }
+    if (cur.size > best.size) best = cur;
+  }
+  if (!best.size) return null;
+  // The exact edges, from the pixels around the patch.
+  const near = { x0: Math.max(0, (best.x0 - 1) * C), y0: Math.max(0, (best.y0 - 1) * C), x1: Math.min(w - 1, (best.x1 + 2) * C - 1), y1: Math.min(h - 1, (best.y1 + 2) * C - 1) };
   const rows = new Array(h).fill(0), cols = new Array(w).fill(0);
-  let total = 0;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (green((y * w + x) * 3)) { rows[y]++; cols[x]++; total++; }
+  for (let y = near.y0; y <= near.y1; y++) for (let x = near.x0; x <= near.x1; x++) if (green((y * w + x) * 3)) { rows[y]++; cols[x]++; }
   const span = (a: number[], min: number) => { const i = a.findIndex((n) => n >= min), j = a.length - 1 - [...a].reverse().findIndex((n) => n >= min); return i < 0 ? null : [i, j] as const; };
   const ys = span(rows, 40), xs = span(cols, 60);
   if (!ys || !xs) return null;
@@ -222,7 +253,7 @@ export function findScreen(px: Buffer, w: number, h: number) {
   let inside = 0;
   for (let y = box.y; y < box.y + box.h; y++) for (let x = box.x; x < box.x + box.w; x++) if (green((y * w + x) * 3)) inside++;
   const fill = inside / (box.w * box.h), ratio = box.h / box.w;
-  const ok = fill > 0.86 && inside / total > 0.9 && box.w >= 360 && box.h >= 640 && ratio > 1.5 && ratio < 2.4 && box.x > 8 && box.y > 8 && box.x + box.w < w - 8 && box.y + box.h < h - 8;
+  const ok = fill > 0.86 && box.w >= 360 && box.h >= 640 && ratio > 1.5 && ratio < 2.4 && box.x > 8 && box.y > 8 && box.x + box.w < w - 8 && box.y + box.h < h - 8;
   return ok ? { ...box, fill } : null;
 }
 

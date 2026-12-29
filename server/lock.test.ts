@@ -302,3 +302,17 @@ test("every voice line fits its scene: the scene grows instead of the next line 
   for (const l of placeLines(p)) assert.ok(Math.ceil((l.seconds / l.rate) * FPS) <= l.frames, `line ${l.scene} plays whole`);
   assert.equal(roomForLines(p).hook.duration, p.hook.duration, "already fitting: unchanged");
 });
+
+test("the green screen is found even with other green things in the photo", async () => {
+  const { findScreen } = await import("./photos");
+  const W = 1080, H = 1920, img = () => Buffer.alloc(W * H * 3, 90);
+  const paint = (px: Buffer, x0: number, y0: number, w: number, h: number, [r, g, b]: number[]) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) px.set([r, g, b], (y * W + x) * 3); };
+  const px = img(); paint(px, 300, 600, 480, 900, [0, 255, 0]);
+  assert.ok(findScreen(px, W, H), "a phone alone");
+  paint(px, 40, 100, 200, 300, [40, 150, 60]);
+  const box = findScreen(px, W, H);
+  assert.ok(box, "a green tool cabinet in the background doesn't hide the phone");
+  assert.deepEqual([box!.x, box!.y, box!.w, box!.h], [300, 600, 480, 900], "the screen's exact edges");
+  const side = img(); paint(side, 200, 700, 700, 500, [0, 255, 0]);
+  assert.equal(findScreen(side, W, H), null, "a sideways phone is refused");
+});

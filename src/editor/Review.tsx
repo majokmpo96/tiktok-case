@@ -195,6 +195,7 @@ export function Review({ p, plan, edit, setProject, fail, flush, refresh }: Prop
         <h2>Review</h2>
         {it && <p className="note">Iteration {it.n}{it.byAgent ? " by the agent" : ""} · generated in {secs(it.seconds)}</p>}
         {it?.note && <p className="agent-note">{it.note}</p>}
+        {made && job?.error && !generating && <div className="error-box"><p className="error">The last generation stopped: {job.error}</p><p className="note">The video below is the previous version.</p></div>}
         {plan?.template === "everyday" && plan.hands === "photo" && !plan.photos.length && <p className="warn">Realistic hands are on, but no photos were made yet. Generate a new iteration to make them; until then the preview shows illustrated hands.</p>}
         {!!job?.log.length && <details className="log-box" open={generating}><summary>Agent log ({job.log.length})</summary>
           <ol className="log" aria-live="polite">{job.log.map((e, i) => <li key={i} className={e.kind}><b>{e.text}</b>{e.violations?.map((x, n) => <span key={n}>{x.message}</span>)}</li>)}</ol></details>}

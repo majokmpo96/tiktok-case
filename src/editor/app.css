@@ -252,3 +252,6 @@ table.costs td span { display: block; font-size: 13px; opacity: .65; margin-top:
 .logo-row { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .logo-row > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .guide .logo-thumb { width: 96px; height: 56px; }
+.error-box { background: #FEF3F2; border: 1px solid #FECDCA; border-radius: 12px; padding: 12px 14px; margin: 8px 0; }
+.error-box .error { color: #B42318; max-width: none; margin: 0 0 4px; font-weight: 600; }
+.error-box .note { margin: 0; }
