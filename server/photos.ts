@@ -1,3 +1,4 @@
+import path from "node:path";
 /**
  * Realistic hands for the everyday template, made with a Gemini image model.
  * The model is asked for hands holding a phone whose screen is plain green. It never sees or draws the app:
@@ -163,6 +164,31 @@ export const SETTINGS = [
 const LIGHTS = ["soft daylight", "bright working light", "warm late-afternoon light", "cool morning light", "light from a nearby window", "evening light"];
 export const settingsFor = (plan: Plan) => (plan.cast ? LIGHTS.map((l) => `in ${plan.cast!.place}, ${l}`) : SETTINGS);
 
+/**
+ * The only hands and phones the story uses: four fixed photos, one per skin tone, the same person in every scene.
+ * Gemini changes only their background, to the app's world; the screen check then proves the green screen survived.
+ */
+export const HANDS: Record<Skin, string> = { deep: "hands-train.jpg", medium: "hands-park.jpg", tan: "hands-street.jpg", light: "hands-cafe.jpg" };
+const HANDS_DIR = path.resolve("demo/hands");
+/** A hands photo framed 9:16 with its phone stood upright, as JPEG for Gemini to edit. */
+export async function handsBase(skin: Skin): Promise<Buffer> {
+  const src = path.join(HANDS_DIR, HANDS[skin]);
+  let data: Buffer = (await sharp(src).rotate().resize(W, H, { fit: "cover" }).removeAlpha().raw().toBuffer({ resolveWithObject: true })).data;
+  const tilt = findScreen(data, W, H) ? 0 : tiltOf(data, W, H);
+  if (tilt && Math.abs(tilt) >= 0.5) data = await upright(await sharp(data, { raw: { width: W, height: H, channels: 3 } }).png().toBuffer(), tilt);
+  return sharp(data, { raw: { width: W, height: H, channels: 3 } }).jpeg({ quality: 92 }).toBuffer();
+}
+export function editPrompt(setting: string, caption: string) {
+  return [
+    `Edit this photo. Replace only the background behind the hands and the phone with a new, real place: ${setting}.`,
+    caption ? `The moment: ${caption}.` : "",
+    "Keep the hands, fingers, skin, nails, sleeves, jewellery and the phone exactly as they are: same position, size, angle and colours.",
+    "Keep the phone's screen solid flat chroma-key green #00FF00, untouched, with nothing on it.",
+    "Nothing else in the photo is bright green. No faces, no logos, no text anywhere.",
+    "Photorealistic, the background slightly out of focus as a phone camera shows it, light that matches the hands.",
+  ].filter(Boolean).join(" ");
+}
+
 export function prompt(skin: Skin, setting: string, caption: string) {
   return [
     `Photorealistic vertical smartphone photo, shot from the person's point of view: a person's hands with ${SKIN_WORDS[skin]} skin hold a modern smartphone upright in front of them, ${setting}.`,
@@ -189,13 +215,13 @@ export async function refusal(r: Response, what: string): Promise<never> {
   throw new PhotoFailed(`${what} refused the request (${r.status}).`);
 }
 
-export async function callGemini(text: string, signal: AbortSignal, aspectRatio = "9:16"): Promise<Buffer> {
+export async function callGemini(text: string, signal: AbortSignal, aspectRatio = "9:16", image?: Buffer): Promise<Buffer> {
   let last = "";
   for (const model of MODELS) {
     const r = await fetch(`${ENDPOINT}/v1beta/models/${model}:generateContent`, {
       method: "POST", signal,
       headers: { "content-type": "application/json", "x-goog-api-key": geminiKey() },
-      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text }] }], generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio } } }),
+      body: JSON.stringify({ contents: [{ role: "user", parts: [...(image ? [{ inlineData: { mimeType: "image/jpeg", data: image.toString("base64") } }] : []), { text }] }], generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio } } }),
     });
     if (r.status === 404) { last = `Model ${model} isn't available`; continue; }
     // Quotas are per model: when one is used up, try the next before giving up.
@@ -214,7 +240,7 @@ export async function callGemini(text: string, signal: AbortSignal, aspectRatio 
  * Finds the green screen: the largest connected patch of chroma green, which must be one clean, upright, phone-shaped
  * rectangle that it fills. Other green things in the scene (a tool cabinet, a plant) are ignored unless they touch it.
  */
-export function findScreen(px: Buffer, w: number, h: number) {
+function greenPatch(px: Buffer, w: number, h: number) {
   const green = (i: number) => { const r = px[i], g = px[i + 1], b = px[i + 2]; return g > 120 && g > r * 1.5 && g > b * 1.5; };
   // A coarse grid of 8 px cells, each green when most of its pixels are.
   const C = 8, gw = Math.floor(w / C), gh = Math.floor(h / C), cell = new Uint8Array(gw * gh);
@@ -242,8 +268,41 @@ export function findScreen(px: Buffer, w: number, h: number) {
     if (cur.size > best.size) best = cur;
   }
   if (!best.size) return null;
-  // The exact edges, from the pixels around the patch.
   const near = { x0: Math.max(0, (best.x0 - 1) * C), y0: Math.max(0, (best.y0 - 1) * C), x1: Math.min(w - 1, (best.x1 + 2) * C - 1), y1: Math.min(h - 1, (best.y1 + 2) * C - 1) };
+  return near;
+}
+
+/** How far the phone leans, in degrees (positive: clockwise), from the shape of the largest green patch. */
+export function tiltOf(px: Buffer, w: number, h: number): number | null {
+  const near = greenPatch(px, w, h);
+  if (!near) return null;
+  let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+  for (let y = near.y0; y <= near.y1; y += 2) for (let x = near.x0; x <= near.x1; x += 2) {
+    const i = (y * w + x) * 3, r = px[i], g = px[i + 1], b = px[i + 2];
+    if (!(g > 120 && g > r * 1.5 && g > b * 1.5)) continue;
+    n++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
+  }
+  if (n < 1000) return null;
+  const mx = sx / n, my = sy / n, cxx = sxx / n - mx * mx, cyy = syy / n - my * my, cxy = sxy / n - mx * my;
+  // The long axis of the patch, measured from vertical.
+  const axis = 0.5 * Math.atan2(2 * cxy, cxx - cyy) * 180 / Math.PI;
+  return axis > 0 ? axis - 90 : axis + 90;
+}
+
+/** The photo turned so its phone stands upright, zoomed just enough to leave no empty corners. Only the photo turns: the app's screen is placed after, untouched. */
+export async function upright(raw: Buffer, deg: number): Promise<Buffer> {
+  const t = (Math.abs(deg) * Math.PI) / 180, k = Math.max((W * Math.cos(t) + H * Math.sin(t)) / W, (W * Math.sin(t) + H * Math.cos(t)) / H);
+  const turned = await sharp(raw).rotate(-deg, { background: "#000000" }).toBuffer({ resolveWithObject: true });
+  // The largest upright W:H rectangle left inside the turned photo.
+  const inner = { width: Math.floor(W / k), height: Math.floor(H / k) };
+  return sharp(turned.data).extract({ left: Math.floor((turned.info.width - inner.width) / 2), top: Math.floor((turned.info.height - inner.height) / 2), width: inner.width, height: inner.height }).resize(W, H, { fit: "cover" }).removeAlpha().raw().toBuffer();
+}
+
+export function findScreen(px: Buffer, w: number, h: number) {
+  const green = (i: number) => { const r = px[i], g = px[i + 1], b = px[i + 2]; return g > 120 && g > r * 1.5 && g > b * 1.5; };
+  const near = greenPatch(px, w, h);
+  if (!near) return null;
+  // The exact edges, from the pixels around the patch.
   const rows = new Array(h).fill(0), cols = new Array(w).fill(0);
   for (let y = near.y0; y <= near.y1; y++) for (let x = near.x0; x <= near.x1; x++) if (green((y * w + x) * 3)) { rows[y]++; cols[x]++; }
   const span = (a: number[], min: number) => { const i = a.findIndex((n) => n >= min), j = a.length - 1 - [...a].reverse().findIndex((n) => n >= min); return i < 0 ? null : [i, j] as const; };
@@ -253,7 +312,7 @@ export function findScreen(px: Buffer, w: number, h: number) {
   let inside = 0;
   for (let y = box.y; y < box.y + box.h; y++) for (let x = box.x; x < box.x + box.w; x++) if (green((y * w + x) * 3)) inside++;
   const fill = inside / (box.w * box.h), ratio = box.h / box.w;
-  const ok = fill > 0.86 && box.w >= 360 && box.h >= 640 && ratio > 1.5 && ratio < 2.4 && box.x > 8 && box.y > 8 && box.x + box.w < w - 8 && box.y + box.h < h - 8;
+  const ok = fill > 0.86 && box.w >= 300 && box.h >= 640 && ratio > 1.5 && ratio < 2.4 && box.x > 8 && box.y > 8 && box.x + box.w < w - 8 && box.y + box.h < h - 8;
   return ok ? { ...box, fill } : null;
 }
 
@@ -405,15 +464,23 @@ async function makeStory(scene: string, signal: AbortSignal): Promise<{ file: st
 
 /** One photo. Same prompt, same photo: results are kept, so asking again costs nothing. */
 export async function makePhoto(skin: Skin, setting: string, caption: string, signal: AbortSignal): Promise<ScenePhoto> {
-  const text = prompt(skin, setting, caption);
-  const id = createHash("sha256").update(MODELS[0] + text).digest("hex").slice(0, 20);
+  const text = editPrompt(setting, caption), base = await handsBase(skin);
+  const id = createHash("sha256").update(MODELS[0] + HANDS[skin] + text).digest("hex").slice(0, 20);
   const file = `photos/${id}.jpg`, meta = `photos/${id}.json`;
   try { return JSON.parse(await readFile(abs(meta), "utf8")); } catch { /* not made yet */ }
   for (let attempt = 0; attempt < 4; attempt++) {
-    const raw = await callGemini(text + (attempt ? " The phone must be perfectly upright, facing the camera straight on, with the whole green screen visible and no finger on it." : ""), signal);
+    const raw = await callGemini(text + (attempt ? " Change nothing but the background: the hands, the phone and its green screen stay exactly as in the photo." : ""), signal, "9:16", base);
     // Whatever size comes back, it is cropped to fill 1080 × 1920.
-    const { data } = await sharp(raw).rotate().resize(W, H, { fit: "cover" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-    const box = findScreen(data, W, H);
+    let data: Buffer = (await sharp(raw).rotate().resize(W, H, { fit: "cover" }).removeAlpha().raw().toBuffer({ resolveWithObject: true })).data;
+    let box = findScreen(data, W, H);
+    // A phone held at a slight angle: the photo is turned upright and looked at again.
+    const tilt = box ? 0 : tiltOf(data, W, H);
+    if (!box && tilt != null && Math.abs(tilt) >= 0.5 && Math.abs(tilt) <= 15) {
+      const png = await sharp(data, { raw: { width: W, height: H, channels: 3 } }).png().toBuffer();
+      data = await upright(png, tilt);
+      box = findScreen(data, W, H);
+    }
+    if (!box) console.log(`Photo ${attempt + 1} refused: ${tilt == null ? "no green screen found" : `the screen leans ${tilt.toFixed(1)}° or isn't a clean rectangle`}`);
     // PHOTO_REJECTS=<folder> keeps each photo that was thrown away, to see why.
     if (!box) { if (process.env.PHOTO_REJECTS) await sharp(raw).jpeg({ quality: 70 }).toFile(`${process.env.PHOTO_REJECTS}/${id}-${attempt}.jpg`).catch(() => {}); continue; }
     despill(data, W, H, box);

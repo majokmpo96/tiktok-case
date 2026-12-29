@@ -148,7 +148,7 @@ export function References({ p, plan, edit, setProject, fail, flush }: Props) {
             {(Object.keys(SKINS) as Skin[]).map((s) => <label key={s} className="skin"><input type="radio" name="skin" checked={plan.skin === s} onChange={() => edit({ ...plan, skin: s })} /><span style={{ background: SKINS[s][0] }} />{s[0].toUpperCase() + s.slice(1)}</label>)}
           </fieldset>
           <p className="note">{p.photosReady
-            ? "Gemini makes real-looking photos: the problem scenes, then hands holding a phone with a blank green screen. Your real screens are placed on that green screen by code: Gemini never draws your app. No faces."
+            ? "The hands and phone are always the same real photo, chosen by skin tone. Gemini only changes the background to your app's world, and films the problem scenes. Your real screens are placed on the phone's green screen by code: Gemini never draws your app. No faces."
             : "This format needs a Gemini API key on the server (GEMINI_API_KEY) for its photos."}</p>
         </>}
       </section>}

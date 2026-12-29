@@ -316,3 +316,26 @@ test("the green screen is found even with other green things in the photo", asyn
   const side = img(); paint(side, 200, 700, 700, 500, [0, 255, 0]);
   assert.equal(findScreen(side, W, H), null, "a sideways phone is refused");
 });
+
+test("a phone held at a slight angle is straightened by turning the photo, never the screen", async () => {
+  const sharp = (await import("sharp")).default;
+  const { findScreen, tiltOf, upright } = await import("./photos");
+  const W = 1080, H = 1920;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><rect width="100%" height="100%" fill="#7a6a5a"/><g transform="rotate(8 540 1050)"><rect x="290" y="560" width="500" height="980" rx="60" fill="#222"/><rect x="310" y="580" width="460" height="940" rx="44" fill="#00ff00"/></g></svg>`;
+  const png = await sharp(Buffer.from(svg)).png().toBuffer();
+  const { data } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  assert.equal(findScreen(data, W, H), null, "as Gemini made it, the leaning screen isn't a clean rectangle");
+  const t = tiltOf(data, W, H)!;
+  assert.ok(Math.abs(t - 8) < 0.5, `measured ${t}`);
+  assert.ok(findScreen(await upright(png, t), W, H), "turned upright, the screen is found");
+});
+
+test("each fixed hands photo, framed and stood upright, shows a clean green screen", async () => {
+  const sharp = (await import("sharp")).default;
+  const { HANDS, handsBase, findScreen } = await import("./photos");
+  const { W, H } = await import("../src/plan");
+  for (const skin of Object.keys(HANDS) as (keyof typeof HANDS)[]) {
+    const { data } = await sharp(await handsBase(skin)).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    assert.ok(findScreen(data, W, H), `${skin}: ${HANDS[skin]}`);
+  }
+});
