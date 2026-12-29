@@ -20,7 +20,7 @@ export function samplePlan([photo, price, publish, sold]: Asset[], template: Tem
   const step = (id: string, a: Asset, caption: string, duration: number) => ({ id, assetId: a.id, caption, duration, tap: a.suggestedTap, motion: "zoom" as const, trimStart: 0 });
   return {
     template, skin: "medium", hands: "illustrated", photos: [], story: [],
-    brand: { name: "Reloop", primary: "#E8472B", ink: "#1F1B3A", stage: "#FFD8C9" },
+    brand: { name: "Reloop", primary: "#E8472B", ink: "#1F1B3A", stage: "#FFD8C9", logo: null },
     hook: { text: c.hook, duration: template === "everyday" ? 3.6 : 2.8 },
     steps: template === "in-use"
       ? [step("s1", photo, c.captions[0], 3), step("s2", price, c.captions[1], 3), step("s3", publish, c.captions[2], 3.2)]

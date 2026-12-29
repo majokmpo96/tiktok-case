@@ -41,3 +41,8 @@ export const LockedScreen: React.FC<{
     </>
   );
 };
+
+/** The app's logo on the end card, at its exact rectangle, with nothing over it: what the audit compares with the file. */
+export const LockedLogo: React.FC<{ src: string; rect: Rect }> = ({ src, rect }) => (
+  <Img src={src} style={{ position: "absolute", left: rect.x, top: rect.y, width: rect.w, height: rect.h }} />
+);

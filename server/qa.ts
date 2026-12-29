@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp, { type Sharp } from "sharp";
-import { FPS, totalSeconds, type Asset, type Plan, type Word } from "../src/plan";
+import { LOGO_ID, FPS, totalSeconds, type Asset, type Plan, type Word } from "../src/plan";
 import { RADIUS, baseRect, checkpoints, type Checkpoint } from "../src/timeline";
 import { catalogOf, unsourced } from "./lock";
 import { abs, frameAt, hashFile, ocr, run } from "./media";
@@ -169,7 +169,10 @@ export function copyChecks(plan: Plan, assets: Record<string, Asset>): Finding[]
   return out;
 }
 
-export async function runQa(mp4: string, plan: Plan, assets: Record<string, Asset>, evidenceDir: string): Promise<Report> {
+/** The logo as the audit sees it: one more original file, with nothing drawn over it. */
+const logoAsset = (l: NonNullable<Plan["brand"]["logo"]>): Asset => ({ id: LOGO_ID, name: "Logo", kind: "image", original: l.file, master: l.file, thumb: l.file, sha256: "", masterSha: "", width: l.width, height: l.height, duration: null, words: [], suggestedTap: null, accent: null, warnings: [] });
+export async function runQa(mp4: string, plan: Plan, screensById: Record<string, Asset>, evidenceDir: string): Promise<Report> {
+  const assets = plan.brand.logo ? { ...screensById, [LOGO_ID]: logoAsset(plan.brand.logo) } : screensById;
   const started = Date.now();
   const cps = checkpoints(plan, assets);
   const tmp = await mkdtemp(path.join(tmpdir(), "qa-"));
@@ -182,7 +185,7 @@ export async function runQa(mp4: string, plan: Plan, assets: Record<string, Asse
     const results = await Promise.all(cps.map(async (cp, idx) => {
       const a = assets[cp.assetId], v = roundVisible(cp);
       const got = await raw(sharp(`${tmp}/${String(frames.indexOf(cp.frame) + 1).padStart(3, "0")}.png`).extract({ left: v.x, top: v.y, width: v.w, height: v.h }));
-      const radius = (RADIUS * cp.rect.w) / baseRect(a, plan.template).w;
+      const radius = a.id === LOGO_ID ? 0 : (RADIUS * cp.rect.w) / baseRect(a, plan.template).w;
       const ox = v.x - cp.rect.x, oy = v.y - cp.rect.y;
       const skip = (x: number, y: number) => {
         const X = Math.min(x + ox, cp.rect.w - x - ox), Y = Math.min(y + oy, cp.rect.h - y - oy);

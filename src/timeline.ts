@@ -2,7 +2,7 @@
  * Pure geometry and timing, shared by the renderer and the QA.
  * A UI screen may only be scaled uniformly, moved and clipped by the canvas.
  */
-import { FPS, H, W, type Asset, type Plan, type Step, type TemplateId } from "./plan";
+import { LOGO_ID, FPS, H, W, type Asset, type Plan, type Step, type TemplateId } from "./plan";
 
 export type Rect = { x: number; y: number; w: number; h: number };
 export type Scene =
@@ -147,6 +147,13 @@ export function rewardRect(a: Asset, t: number, template: TemplateId = "steps", 
   return t >= 14 ? snap(r) : r;
 }
 
+/** The logo on the end card: on a white tile at the top of the panel, at most 560 x 110 px. */
+export const LOGO_TILE = { x: 84, y: 470, pad: 20, maxW: 560, maxH: 110 };
+export function logoRect(logo: { width: number; height: number }): Rect {
+  const k = Math.min(LOGO_TILE.maxW / logo.width, LOGO_TILE.maxH / logo.height);
+  return { x: LOGO_TILE.x + LOGO_TILE.pad, y: LOGO_TILE.y + LOGO_TILE.pad, w: Math.round(logo.width * k), h: Math.round(logo.height * k) };
+}
+
 export type Checkpoint = {
   label: string; frame: number; assetId: string; sourceTime: number; rect: Rect; visible: Rect;
 };
@@ -179,6 +186,8 @@ export function checkpoints(plan: Plan, assets: Record<string, Asset>): Checkpoi
     } else if (s.type === "reward") {
       const t = s.frames - 3, a = assets[s.assetId];
       add("Reward", a.id, t, rewardRect(a, t, tpl, photoOf(plan, plan.steps.length), creatorOn(plan).verdict), L.top, s.trimStart);
+    } else if (s.type === "cta" && plan.brand.logo) {
+      add("End card · logo", LOGO_ID, s.frames - 3, logoRect(plan.brand.logo), 0, 0);
     }
   }
   return out;

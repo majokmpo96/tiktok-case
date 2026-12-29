@@ -18,6 +18,7 @@ import type { Home, Integration, Iteration, Job, Project, ProjectView, Status, S
 import { template as templateInfo } from "../src/templates";
 import { AgentFailed, liveClient, runAgent } from "./agent";
 import { GUIDE_LIMIT_MB, fromFile, fromLink } from "./guidelines";
+import { logoFromFile, logoFromScreens } from "./logo";
 import { catalogOf, compile } from "./lock";
 import { BadInput, DATA, Gone, Tampered, abs, frameAt, hashFile, ingest, verifyAssets } from "./media";
 import { demoMetrics } from "./metrics";
@@ -83,6 +84,7 @@ function sharedFiles(p: Project, plan: Plan) {
   const assets = Object.values(p.assets).filter((a) => said.has(a.id));
   for (const a of assets) files.add(a.master);
   for (const f of STOCK) files.add(`stock/${f}`);
+  if (plan.brand.logo) files.add(plan.brand.logo.file);
   return { files, assets };
 }
 const noIndex = (r: Response) => r.set("X-Robots-Tag", "noindex, nofollow").set("Referrer-Policy", "no-referrer");
@@ -156,7 +158,7 @@ const same = (a: Plan | null, b: Plan | null) => JSON.stringify(a) === JSON.stri
 const screens = (p: Project) => Object.values(p.assets);
 const blank = (name: string, template: TemplateId, accent?: string | null): Plan => ({
   template, skin: "medium", hands: "photo", photos: [], story: [],
-  brand: { name: name.slice(0, 30), primary: accent ?? "#E8472B", ink: "#161616", stage: "#EDEDED" },
+  brand: { name: name.slice(0, 30), primary: accent ?? "#E8472B", ink: "#161616", stage: "#EDEDED", logo: null },
   hook: { text: "Your hook goes here", duration: 3 },
   steps: [], reward: { text: "Done!", subtext: "", effect: "confetti", assetId: null, duration: 3 },
   cta: { text: "Try it today", button: "Download", color: accent ?? "#E8472B", duration: 3 }, brief: "", seconds: 18, audio: { ...NO_AUDIO }, creator: { ...NO_CREATOR }, cast: null, effect: "none",
@@ -309,6 +311,26 @@ app.delete("/api/projects/:id/assets/:aid", async (q, r) => {
   await touch(p); r.json(view(p));
 });
 
+/** The logo: an uploaded file always wins over one found on the screens. */
+app.post("/api/projects/:id/logo", guideUpload.single("file"), async (q, r) => {
+  const p = find(q.params.id);
+  if (!q.file) throw new BadInput("Choose a file.");
+  if (!p.plan) throw new BadInput("Choose a template first.");
+  const name = Buffer.from(q.file.originalname, "latin1").toString("utf8");
+  if (!/\.(png|jpe?g|webp|svg)$/i.test(name)) { await unlink(q.file.path).catch(() => {}); throw new BadInput("Upload the logo as PNG, SVG, JPG or WebP."); }
+  try { p.plan = { ...p.plan, brand: { ...p.plan.brand, logo: await logoFromFile(q.file.path, name) } }; }
+  catch { throw new BadInput("This logo file couldn't be read."); }
+  finally { await unlink(q.file.path).catch(() => {}); }
+  dropAhead(p);
+  await touch(p); r.json(view(p));
+});
+app.delete("/api/projects/:id/logo", async (q, r) => {
+  const p = find(q.params.id);
+  if (p.plan) p.plan = { ...p.plan, brand: { ...p.plan.brand, logo: null } };
+  dropAhead(p);
+  await touch(p); r.json(view(p));
+});
+
 app.post("/api/projects/:id/guidelines", guideUpload.single("file"), async (q, r) => {
   const p = find(q.params.id);
   if (!q.file) throw new BadInput("Choose a file.");
@@ -398,7 +420,10 @@ app.post("/api/projects/:id/generate", async (q, r) => {
   if (busy(p)) throw new BadInput("Wait for the current job to finish.");
   dropAhead(p);
   const started = Date.now(), job: Job = (p.job = { kind: "generate", startedAt: now(), log: [] });
-  const record = async (draft: Plan, byAgent: boolean, note?: string) => {
+  const record = async (written: Plan, byAgent: boolean, note?: string) => {
+    // Without an uploaded logo, the app's name as one of the screens writes it; else the name in text.
+    const draft = written.brand.logo?.source === "upload" ? written
+      : { ...written, brand: { ...written.brand, logo: await logoFromScreens(written.brand.name, screens(p)).catch(() => null) } };
     // Also in the server log, so the hosting logs tell the whole story of a generation.
     const say = (text: string) => { job.log.push({ kind: "info", text }); console.log(`[${p.id}] ${text}`); };
     const plan = await withAudio(await withCreator(await withPhotos(draft, job), say), say);

@@ -6,7 +6,7 @@ import {
   spring, useCurrentFrame,
 } from "remotion";
 import { FPS, H, W, pauseOf, type Asset, type Plan } from "../plan";
-import {
+import { LOGO_TILE, logoRect,
   HOOK_PANEL, PANEL, anim, hookProgress, hookRect, photoOf, rewardRect, scenes, stepBeats, stepRect, type Scene,
 } from "../timeline";
 import { HandBack, Thumb } from "./Hand";
@@ -15,7 +15,7 @@ import { Backdrop, StoryShot } from "./Story";
 import { PRELOAD, Soundtrack } from "./Sound";
 import { CreatorBroll, CreatorPip, CreatorShot, Propped } from "./Creator";
 import { creatorLine, spoken, takeAt, voicePieces } from "../sound";
-import { LockedScreen } from "./LockedScreen";
+import { LockedLogo, LockedScreen } from "./LockedScreen";
 
 export type AdProps = {
   plan: Plan; assets: Record<string, Asset & { url: string }>;
@@ -196,6 +196,15 @@ const Reward: React.FC<{ s: Scene & { type: "reward" }; p: AdProps }> = ({ s, p 
   );
 };
 
+/** The white tile behind the logo; the logo itself is drawn by LockedLogo, untouched. */
+const LogoTile: React.FC<{ logo: NonNullable<Plan["brand"]["logo"]>; files: string; t: number }> = ({ logo, files, t }) => {
+  const r = logoRect(logo), pad = LOGO_TILE.pad;
+  return <>
+    <div style={{ position: "absolute", left: r.x - pad, top: r.y - pad, width: r.w + 2 * pad, height: r.h + 2 * pad, borderRadius: 24, background: "#FFFFFF", opacity: anim.clamp((t - 6) / 8, 0, 1) }} />
+    {t >= 14 && <LockedLogo src={files + logo.file} rect={r} />}
+  </>;
+};
+
 const Cta: React.FC<{ p: AdProps }> = ({ p }) => {
   const t = useCurrentFrame();
   const { cta, brand } = p.plan;
@@ -206,7 +215,9 @@ const Cta: React.FC<{ p: AdProps }> = ({ p }) => {
     <AbsoluteFill style={{ background: brand.primary }}>
       <div style={{ position: "absolute", inset: 0, height: anim.mix(PANEL + 20, H, anim.ease(t / 13)), background: panel, color: readable(panel), overflow: "hidden" }}>
         <div style={{ position: "absolute", left: 84, right: 84, top: 480 }}>
-          <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: 56, marginBottom: 40, opacity: anim.clamp((t - 6) / 8, 0, 1) }}>{brand.name}</div>
+          {brand.logo
+            ? <div style={{ height: logoRect(brand.logo).h + 2 * LOGO_TILE.pad + 40 }} />
+            : <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: 56, marginBottom: 40, opacity: anim.clamp((t - 6) / 8, 0, 1) }}>{brand.name}</div>}
           <Words text={cta.text} size={fit(cta.text, 148, 92)} t={t - 8} />
           <div style={{
             marginTop: 90, display: "inline-block", background: cta.color, color: readable(cta.color), fontFamily: FONT, fontWeight: 700,
@@ -214,6 +225,7 @@ const Cta: React.FC<{ p: AdProps }> = ({ p }) => {
           }}>{cta.button}</div>
         </div>
       </div>
+      {brand.logo && <LogoTile logo={brand.logo} files={p.files ?? "/files/"} t={t} />}
     </AbsoluteFill>
   );
 };

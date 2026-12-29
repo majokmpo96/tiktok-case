@@ -247,3 +247,8 @@ table.costs td span { display: block; font-size: 13px; opacity: .65; margin-top:
 .share-info .note { font-size: 14px; color: #9EA0AC; }
 @media (max-width: 760px) { .share { padding: 16px; gap: 20px; } .share-video { height: auto; width: min(100%, calc(80dvh * 9 / 16)); } .share-info { max-width: none; } }
 .share-link input { flex: 1; min-width: 0; }
+
+.logo-thumb { width: 96px; height: 56px; object-fit: contain; background: #fff; border: 1px solid #e5e5e5; border-radius: 10px; padding: 6px; box-sizing: border-box; flex: none; }
+.logo-row { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.logo-row > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.guide .logo-thumb { width: 96px; height: 56px; }

@@ -56,6 +56,21 @@ export const creatorSchema = z.strictObject({
   })).max(12).default([]),
 });
 export type Creator = z.infer<typeof creatorSchema>;
+/**
+ * The app's logo, placed untouched on the end card and checked by the audit like a screen: the file the person
+ * uploaded, or, without one, the app's name cropped by code from one of their screens.
+ */
+export const logoSchema = z.strictObject({
+  file: z.string().regex(/^assets\/logo-[\w]+\.png$/),
+  width: z.number().int().positive(), height: z.number().int().positive(),
+  source: z.enum(["upload", "screen"]),
+  /** The screen it was cropped from. */
+  from: z.string().max(200).optional(),
+});
+export type Logo = z.infer<typeof logoSchema>;
+/** The audit's name for the logo among the screens. */
+export const LOGO_ID = "logo";
+
 /** Who appears in a creator review and where: written by the agent from the brief and screens, checked by code. */
 export const castSchema = z.strictObject({
   gender: z.enum(["woman", "man"]),
@@ -91,7 +106,7 @@ export const planSchema = z.strictObject({
   })).max(6).default([]),
   /** Everyday template: clips or photos of the problem (no phone, no faces) that open the story, made on the server. */
   story: z.array(z.strictObject({ file: z.string().regex(/^photos\/[\w-]+\.(jpg|mp4)$/) })).max(2).default([]),
-  brand: z.strictObject({ name: z.string().max(30), primary: hex, ink: hex, stage: hex }),
+  brand: z.strictObject({ name: z.string().max(30), primary: hex, ink: hex, stage: hex, logo: logoSchema.nullable().default(null) }),
   hook: z.strictObject({ text: z.string().max(80), duration: z.number().min(2).max(6) }),
   steps: z
     .array(

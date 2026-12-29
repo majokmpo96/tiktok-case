@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { EFFECT_NAMES, SKINS, TEMPLATE_IDS, type Plan, type Skin, type TemplateId } from "../plan";
 import type { ProjectView } from "../state";
 import { TEMPLATES, template } from "../templates";
-import { api, go, json, mb } from "./api";
+import { api, file, go, json, mb } from "./api";
 
 export const SPECS = {
   screenshots: ["PNG, JPG or WebP", "Up to 200 MB each", "Portrait 9:16 works best, for example 1170 × 2532 or 1080 × 1920", "At least 720 px wide, so text stays sharp"],
@@ -39,6 +39,13 @@ export function References({ p, plan, edit, setProject, fail, flush }: Props) {
     catch (e) { fail(e); } finally { setUploading(false); }
   };
   const guide = async (body: () => Promise<ProjectView>) => { setReading(true); try { setProject(await body()); setLink(""); } catch (e) { fail(e); } finally { setReading(false); } };
+  const [logoBusy, setLogoBusy] = useState(false);
+  const logoFile = async (files: FileList | null) => {
+    const f0 = files?.[0]; if (!f0) return;
+    const f = new FormData(); f.append("file", f0);
+    setLogoBusy(true);
+    try { await flush(); setProject(await api<ProjectView>(`/api/projects/${p.id}/logo`, { method: "POST", body: f })); } catch (e) { fail(e); } finally { setLogoBusy(false); }
+  };
   const guideFile = (files: FileList | null) => {
     const x = files?.[0]; if (!x) return;
     const f = new FormData(); f.append("file", x);
@@ -84,6 +91,21 @@ export function References({ p, plan, edit, setProject, fail, flush }: Props) {
             </div>
             <button className="btn small" onClick={() => api<ProjectView>(`/api/projects/${p.id}/assets/${a.id}`, { method: "DELETE" }).then(setProject).catch(fail)}>Remove</button>
           </li>))}</ul>}
+      </section>
+
+      <section className="block">
+        <h3>Logo <small>Optional</small></h3>
+        {plan?.brand.logo?.source === "upload" ? <div className="guide">
+          <div className="logo-row"><img className="logo-thumb" src={file(plan.brand.logo.file)} alt="Your logo" />
+            <div><b>Your logo</b><span>Placed on the end card exactly as uploaded, and checked by the audit.</span></div></div>
+          <button className="btn small" onClick={() => api<ProjectView>(`/api/projects/${p.id}/logo`, { method: "DELETE" }).then(setProject).catch(fail)}>Remove</button>
+        </div> : <div className="guide">
+          <div className="logo-row">{plan?.brand.logo && <img className="logo-thumb" src={file(plan.brand.logo.file)} alt="Logo found on your screens" />}
+          <div><b>{plan?.brand.logo ? "Found on your screens" : "No logo uploaded"}</b>
+            <span>{plan?.brand.logo ? `Cropped from “${plan.brand.logo.from ?? "a screen"}”. Upload your logo to use the exact file instead.` : "Without one, Generate looks for your app's name on your screens and uses it as it appears there; if it isn't found, the end card writes the name."}</span></div></div>
+          <label className="btn small file">{logoBusy ? "Uploading…" : "Upload logo"}<input type="file" accept=".png,.svg,.jpg,.jpeg,.webp" disabled={logoBusy} onChange={(e) => { logoFile(e.target.files); e.target.value = ""; }} /></label>
+        </div>}
+        <p className="note">PNG or SVG with a transparent background works best. It's never redrawn or recoloured.</p>
       </section>
 
       <section className="block">
