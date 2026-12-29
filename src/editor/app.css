@@ -255,3 +255,4 @@ table.costs td span { display: block; font-size: 13px; opacity: .65; margin-top:
 .error-box { background: #FEF3F2; border: 1px solid #FECDCA; border-radius: 12px; padding: 12px 14px; margin: 8px 0; }
 .error-box .error { color: #B42318; max-width: none; margin: 0 0 4px; font-weight: 600; }
 .error-box .note { margin: 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

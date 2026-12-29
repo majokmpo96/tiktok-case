@@ -101,7 +101,7 @@ function App() {
       <div className="content view" key={route.slice(0, 3).join("/")}>
         {section === "p" && id ? <ProjectPage key={id} id={id} page={sub ?? "review"} fail={fail} />
           : section === "history" && id ? <DetailPage id={id} fail={fail} />
-          : section === "history" ? <History home={home} setIntegration={(integration) => setHome((h) => h && { ...h, integration })} fail={fail} />
+          : section === "history" ? <History home={home} setIntegration={(integration) => setHome((h) => h && { ...h, integration })} onDeleted={(id) => setHome((h) => h && { ...h, projects: h.projects.filter((x) => x.id !== id) })} fail={fail} />
           : section === "new" ? <Templates home={home} fail={fail} />
           : <HomePage home={home} />}
       </div>

@@ -48,7 +48,11 @@ function Costs({ p }: { p: ProjectView }) {
   );
 }
 
-export function History({ home, setIntegration, fail }: { home: Home | null; setIntegration: (i: Integration) => void; fail: (e: unknown) => void }) {
+export function History({ home, setIntegration, onDeleted, fail }: { home: Home | null; setIntegration: (i: Integration) => void; onDeleted: (id: string) => void; fail: (e: unknown) => void }) {
+  const remove = async (id: string, name: string) => {
+    if (!confirm(`Delete “${name}”? Its renders and history go too. This can't be undone.`)) return;
+    try { await api(`/api/projects/${id}`, { method: "DELETE" }); onDeleted(id); } catch (e) { fail(e); }
+  };
   if (!home) return <div className="page"><p className="note">Loading…</p></div>;
   const list = home.projects, pub = list.filter((p) => p.metrics);
   const views = pub.reduce((n, p) => n + p.metrics!.views, 0), ints = pub.reduce((n, p) => n + inter(p.metrics), 0);
@@ -69,7 +73,7 @@ export function History({ home, setIntegration, fail }: { home: Home | null; set
       {costs.length > 0 && <CostNote />}
       {pub.length > 0 && <DemoNote integration={home.integration} />}
       {list.length ? <div className="table-wrap"><table className="history">
-        <thead><tr><th>Video</th><th>Status</th><th>Length</th><th>Production time</th><th>AI cost</th><th>Iterations</th><th>Views</th><th>Interactions</th><th>Engagement</th><th>Updated</th></tr></thead>
+        <thead><tr><th>Video</th><th>Status</th><th>Length</th><th>Production time</th><th>AI cost</th><th>Iterations</th><th>Views</th><th>Interactions</th><th>Engagement</th><th>Updated</th><th><span className="sr-only">Delete</span></th></tr></thead>
         <tbody>{list.map((p) => (
           <tr key={p.id} tabIndex={0} onClick={() => go(`/history/${p.id}`)} onKeyDown={(e) => e.key === "Enter" && go(`/history/${p.id}`)}>
             <td><div className="vid">{p.thumb ? <img src={p.thumb} alt="" /> : <span className="ph" />}<div><b>{p.name}</b><span>{template(p.template).name}</span></div></div></td>
@@ -80,6 +84,7 @@ export function History({ home, setIntegration, fail }: { home: Home | null; set
             <td>{p.iterations}</td>
             <td>{p.metrics ? num(p.metrics.views) : "–"}</td><td>{p.metrics ? num(inter(p.metrics)) : "–"}</td><td>{rate(p.metrics)}</td>
             <td>{when(p.updatedAt)}</td>
+            <td><button className="btn small" aria-label={`Delete ${p.name}`} onClick={(e) => { e.stopPropagation(); remove(p.id, p.name); }} onKeyDown={(e) => e.stopPropagation()}>Delete</button></td>
           </tr>))}</tbody>
       </table></div> : <div className="empty-state"><p>No videos yet.</p><button className="btn go" onClick={() => go("/new")}>Create your first video</button></div>}
     </div>

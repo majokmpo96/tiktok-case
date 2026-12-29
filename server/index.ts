@@ -240,6 +240,17 @@ app.post("/api/projects", async (q, r) => {
 });
 
 app.get("/api/projects/:id", (q, r) => { r.json(view(find(q.params.id))); });
+/** Deletes a video from History with its renders. Not while the agent or a render is working on it. */
+app.delete("/api/projects/:id", async (q, r) => {
+  const p = find(q.params.id);
+  if (busy(p)) throw new BadInput("Wait for the current job to finish, then delete it.");
+  dropAhead(p);
+  clearTimeout(later.get(p.id)); later.delete(p.id);
+  db.projects = db.projects.filter((x) => x !== p);
+  await save();
+  await Promise.all(p.versions.map((v) => rm(abs(`versions/${v.id}`), { recursive: true, force: true })));
+  r.json({ ok: true });
+});
 
 /** A preview link for the video as it is now. The same link shows the newer copy when it is made again. */
 app.post("/api/projects/:id/share", async (q, r) => {
